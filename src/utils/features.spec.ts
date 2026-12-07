@@ -37,6 +37,27 @@ describe('when checking a feature flag against the remote service', () => {
     jest.restoreAllMocks()
   })
 
+  describe('and the creators site URL is set', () => {
+    beforeEach(() => {
+      process.env.CREATORS_URL = 'https://decentraland.zone/create'
+    })
+
+    afterEach(() => {
+      delete process.env.CREATORS_URL
+    })
+
+    it('should ask for the flags of that site', async () => {
+      respondWith({ 'builder-auto-curation': true })
+      await isFeatureFlagEnabled('auto-curation')
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          headers: { Referer: 'https://decentraland.zone/create' },
+        })
+      )
+    })
+  })
+
   it('should fetch the flags once while the cache is fresh', async () => {
     respondWith({ 'builder-auto-curation': true })
     expect(await isFeatureFlagEnabled('auto-curation')).toBe(true)

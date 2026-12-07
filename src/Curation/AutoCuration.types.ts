@@ -1,6 +1,8 @@
 import { buildEntityMetadata } from '../Item/hashes'
 
 export const MAX_VALIDATION_ATTEMPTS_PER_DAY = 5
+// The reviewed_by of a curation the validator decided.
+export const VALIDATOR_REVIEWER = 'validator'
 // The validator job drops a request with more items without answering.
 export const MAX_VALIDATION_ITEMS = 50
 
@@ -22,10 +24,14 @@ export type ValidationManifestItem = {
   contents: Record<string, string>
 }
 
+/** Where the validator job posts its run: the review thread's channel id (C…) and root ts. */
+export type ValidationSlackThread = { channel: string; threadTs: string }
+
 export type ValidationManifest = {
   validationId: string
   collectionId: string
   items: ValidationManifestItem[]
+  slack?: ValidationSlackThread
 }
 
 export type ValidationFinding = {

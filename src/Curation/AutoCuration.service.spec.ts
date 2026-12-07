@@ -23,7 +23,11 @@ import {
   requestValidation as sendValidation,
   ValidationTooLargeError,
 } from './validationQueue'
-import { notifyCurationSlack } from './slack'
+import {
+  getValidationThread,
+  notifyCurationSlack,
+  syncCurationThread,
+} from './slackThreads'
 import {
   MAX_VALIDATION_ATTEMPTS_PER_DAY,
   MAX_VALIDATION_ITEMS,
@@ -70,14 +74,13 @@ jest.mock('./validationQueue', () => ({
   ...jest.requireActual('./validationQueue'),
   requestValidation: jest.fn(),
 }))
-jest.mock('./slack', () => ({
-  ...jest.requireActual('./slack'),
-  notifyCurationSlack: jest.fn(),
-}))
+jest.mock('./slackThreads')
 
 const mockIsFeatureFlagEnabled = isFeatureFlagEnabled as jest.Mock
 const mockSendValidation = sendValidation as jest.Mock
 const mockNotifySlack = notifyCurationSlack as jest.Mock
+const mockGetValidationThread = getValidationThread as jest.Mock
+const mockSyncThread = syncCurationThread as jest.Mock
 const mockNotifyNotRequested = curationNotifications.validationNotRequested as jest.Mock
 const mockCalculateHash = calculateItemContentHash as jest.Mock
 const mockRecordEvent = CollectionEvent.record as jest.Mock
@@ -517,6 +520,49 @@ describe('AutoCurationService', () => {
 
         expect(mockSendValidation).toHaveBeenCalledTimes(1)
       })
+
+      it('should show the run on the review thread once it is sent', async () => {
+        await service.requestValidation(dbCollectionMock.id, ethAddress)
+
+        expect(mockSyncThread).toHaveBeenCalledWith(dbCollectionMock.id)
+      })
+
+      describe('and the collection has a review thread in Slack', () => {
+        beforeEach(() => {
+          mockGetValidationThread.mockResolvedValue({
+            channel: 'C0123456789',
+            threadTs: '1765000000.000100',
+          })
+        })
+
+        it('should tell the validator to post its run in that thread', async () => {
+          await service.requestValidation(dbCollectionMock.id, ethAddress)
+
+          expect(mockGetValidationThread).toHaveBeenCalledWith(
+            dbCollectionMock.id
+          )
+          expect(mockSendValidation).toHaveBeenCalledWith(
+            expect.objectContaining({
+              collectionId: dbCollectionMock.id,
+              slack: { channel: 'C0123456789', threadTs: '1765000000.000100' },
+            })
+          )
+        })
+      })
+
+      describe('and there is no Slack thread to post in', () => {
+        beforeEach(() => {
+          mockGetValidationThread.mockResolvedValue(undefined)
+        })
+
+        it('should send the request without a Slack field', async () => {
+          await service.requestValidation(dbCollectionMock.id, ethAddress)
+
+          expect(mockSendValidation.mock.calls[0][0]).not.toHaveProperty(
+            'slack'
+          )
+        })
+      })
     })
 
     describe('and five automated reviews were already used today', () => {
@@ -926,6 +972,7 @@ describe('AutoCurationService', () => {
           payload: { note: 'Please look again' },
         })
         expect(mockNotifySlack).toHaveBeenCalledWith(
+          dbCollectionMock.id,
           expect.stringContaining('Please look again')
         )
       })
@@ -942,7 +989,7 @@ describe('AutoCurationService', () => {
           '<!channel> look at <https://evil.example|Approve in Builder>'
         )
 
-        const [text] = mockNotifySlack.mock.calls[0]
+        const [, text] = mockNotifySlack.mock.calls[0]
         expect(text).toContain('&lt;b&gt;Hats&lt;/b&gt; &amp; co')
         expect(text).toContain(
           '&lt;!channel&gt; look at &lt;https://evil.example|Approve in Builder&gt;'
@@ -1064,6 +1111,7 @@ describe('AutoCurationService', () => {
         })
         expect(mockUpdateCuration).not.toHaveBeenCalled()
         expect(mockNotifySlack).toHaveBeenCalledWith(
+          dbCollectionMock.id,
           expect.stringContaining('ready for a curator approval')
         )
       })
@@ -1103,9 +1151,11 @@ describe('AutoCurationService', () => {
             })
           )
           expect(mockNotifySlack).toHaveBeenCalledWith(
+            dbCollectionMock.id,
             expect.stringContaining('changed while it ran')
           )
           expect(mockNotifySlack).not.toHaveBeenCalledWith(
+            dbCollectionMock.id,
             expect.stringContaining('ready for a curator approval')
           )
         })
@@ -1135,6 +1185,12 @@ describe('AutoCurationService', () => {
           })
         )
         expect(mockNotifySlack).not.toHaveBeenCalled()
+      })
+
+      it('should still update the review thread to show the rejection', async () => {
+        await service.handleValidationResult(dbCollectionMock.id, result)
+
+        expect(mockSyncThread).toHaveBeenCalledWith(dbCollectionMock.id)
       })
 
       describe('and a redelivery of the verdict was already recorded', () => {
@@ -1239,7 +1295,7 @@ describe('AutoCurationService', () => {
       it('should keep the name on one line in the channel', async () => {
         await service.handleValidationResult(dbCollectionMock.id, result)
 
-        const [text] = mockNotifySlack.mock.calls[0]
+        const [, text] = mockNotifySlack.mock.calls[0]
         expect(text.split('\n')).toHaveLength(1)
       })
     })
@@ -1461,7 +1517,7 @@ describe('AutoCurationService', () => {
 
         expect(mockUpdateCuration).not.toHaveBeenCalled()
         expect(mockNotifySlack).toHaveBeenCalledTimes(1)
-        const [text] = mockNotifySlack.mock.calls[0]
+        const [, text] = mockNotifySlack.mock.calls[0]
         expect(text).toContain('cannot check 1 item(s)')
         expect(text).toContain(unsupportedItemId)
         expect(text).not.toContain(item.id)
@@ -1634,6 +1690,7 @@ describe('AutoCurationService', () => {
 
         it('should validate the changes, which supersede the re-send', async () => {
           await service.onChangesSubmitted(changes, ethAddress)
+          await new Promise((resolve) => setImmediate(resolve))
 
           expect(mockSendValidation).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -2307,6 +2364,7 @@ describe('AutoCurationService', () => {
           dbCollectionMock,
           ethAddress
         )
+        await new Promise((resolve) => setImmediate(resolve))
         expect(mockRecordEvent).toHaveBeenCalledTimes(1)
         expect(mockRecordEvent).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -2413,6 +2471,7 @@ describe('AutoCurationService', () => {
 
     it('should record the publication with an empty payload and start the validation without opening a curation', async () => {
       await service.onStandardCollectionPublished(dbCollectionMock, ethAddress)
+      await new Promise((resolve) => setImmediate(resolve))
 
       expect(mockCreateCuration).not.toHaveBeenCalled()
       expect(mockRecordEvent).toHaveBeenCalledWith({

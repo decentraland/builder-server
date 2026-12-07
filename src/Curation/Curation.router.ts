@@ -43,6 +43,7 @@ import { curationNotifications, CurationVerdict } from './notifications'
 import { AutoCurationService, VALIDATOR_REVIEWER } from './AutoCuration.service'
 import { toAutoCurationHTTPError } from './AutoCuration.errors'
 import { withCollectionLock } from './collectionLock'
+import { syncCurationThread } from './slackThreads'
 import { isTPCollection } from '../utils/urn'
 
 const validator = getValidator()
@@ -270,6 +271,7 @@ export class CurationRouter extends Router {
       curationJSON,
       CurationType.ITEM
     )
+    void syncItemCollectionThread(itemId)
     return updated
   }
 
@@ -324,7 +326,16 @@ export class CurationRouter extends Router {
     try {
       const itemId = server.extractFromReq(req, 'id')
 
-      return this.insertCuration(itemId, ethAddress, CurationType.ITEM)
+      const inserted = this.insertCuration(
+        itemId,
+        ethAddress,
+        CurationType.ITEM
+      )
+      inserted.then(
+        () => syncItemCollectionThread(itemId),
+        () => undefined
+      )
+      return inserted
     } catch (error) {
       if (error instanceof NonExistentItemError) {
         throw new HTTPError(
@@ -959,4 +970,16 @@ function isOpenedByValidator(curation: CollectionCurationAttributes): boolean {
     new Date(curation.created_at).getTime() ===
       new Date(curation.updated_at).getTime()
   )
+}
+
+/** A Third Party collection's review state is its items' curations, so the thread's reactions follow each of them. */
+async function syncItemCollectionThread(itemId: string): Promise<void> {
+  try {
+    const item = await Item.findOne<ThirdPartyItemAttributes>(itemId)
+    if (item?.collection_id) {
+      await syncCurationThread(item.collection_id)
+    }
+  } catch (error) {
+    // Best effort: the curation is already stored, and the next sync fixes the reactions.
+  }
 }

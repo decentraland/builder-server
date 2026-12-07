@@ -38,12 +38,18 @@ describe('when checking a feature flag against the remote service', () => {
   })
 
   describe('and the creators site URL is set', () => {
+    const original = process.env.CREATORS_URL
+
     beforeEach(() => {
       process.env.CREATORS_URL = 'https://decentraland.zone/create'
     })
 
     afterEach(() => {
-      delete process.env.CREATORS_URL
+      if (original === undefined) {
+        delete process.env.CREATORS_URL
+      } else {
+        process.env.CREATORS_URL = original
+      }
     })
 
     it('should ask for the flags of that site', async () => {
@@ -54,6 +60,29 @@ describe('when checking a feature flag against the remote service', () => {
         expect.objectContaining({
           headers: { Referer: 'https://decentraland.zone/create' },
         })
+      )
+    })
+  })
+
+  describe('and the creators site URL is not set', () => {
+    const original = process.env.CREATORS_URL
+
+    beforeEach(() => {
+      delete process.env.CREATORS_URL
+    })
+
+    afterEach(() => {
+      if (original !== undefined) {
+        process.env.CREATORS_URL = original
+      }
+    })
+
+    it('should ask for the flags without a Referer', async () => {
+      respondWith({ 'builder-auto-curation': true })
+      await isFeatureFlagEnabled('auto-curation')
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ headers: {} })
       )
     })
   })

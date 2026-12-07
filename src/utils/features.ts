@@ -1,4 +1,5 @@
 import fetch from 'node-fetch'
+import { env } from 'decentraland-commons'
 
 const REQUEST_TIMEOUT_MS = 5 * 1000
 const CACHE_TTL_MS = 60 * 1000
@@ -17,11 +18,16 @@ const localOverride = (featureFlag: string): boolean | undefined => {
 
 async function fetchFlags(): Promise<FlagsSnapshot | undefined> {
   try {
+    // Flags scoped to site hostnames match the Referer: without one they read off in every environment
+    const referer = env.get('CREATORS_URL', '')
     const response = await fetch(
       // TODO: Provide via env?
       // TODO: Abstract this to be able to use a generic feature flag solution in servers.
       'https://feature-flags.decentraland.org/builder.json',
-      { timeout: REQUEST_TIMEOUT_MS }
+      {
+        timeout: REQUEST_TIMEOUT_MS,
+        headers: referer ? { Referer: referer } : {},
+      }
     )
     const json = await response.json()
     if (!json?.flags) {

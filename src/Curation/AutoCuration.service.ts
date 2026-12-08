@@ -67,8 +67,6 @@ import {
   ValidationLimitReachedError,
 } from './AutoCuration.errors'
 
-export { VALIDATOR_REVIEWER }
-
 // Resolved by isFeatureFlagEnabled as `builder-auto-curation`: the validator judges collections.
 export const AUTO_CURATION_FEATURE_FLAG = 'auto-curation'
 // Resolved as `builder-auto-curation-review-flow`: its verdicts are stored and act, and creators see them.
@@ -1572,7 +1570,7 @@ async function sendNotices(notices: CurationNotice[]): Promise<void> {
   }
 }
 
-/** The validator job posts its run in the collection's review thread, started here if there is none yet. */
+/** The validator job posts its run in the collection's review thread, when there is one. */
 async function withSlackThread(
   manifest: ValidationManifest
 ): Promise<ValidationManifest> {

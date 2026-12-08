@@ -32,6 +32,7 @@ import {
   MAX_VALIDATION_ATTEMPTS_PER_DAY,
   MAX_VALIDATION_ITEMS,
   ValidationResult,
+  VALIDATOR_REVIEWER,
 } from './AutoCuration.types'
 import {
   AppealAlreadyOpenError,
@@ -53,7 +54,6 @@ import {
   STALE_VALIDATION_MS,
   SubmittedChanges,
   SWEEP_LOOKBACK_MS,
-  VALIDATOR_REVIEWER,
 } from './AutoCuration.service'
 
 jest.mock('../utils/features')

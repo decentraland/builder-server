@@ -40,7 +40,8 @@ import {
   HUMAN_DECISION_EVENT_TYPES,
 } from './CollectionEvent'
 import { curationNotifications, CurationVerdict } from './notifications'
-import { AutoCurationService, VALIDATOR_REVIEWER } from './AutoCuration.service'
+import { AutoCurationService } from './AutoCuration.service'
+import { VALIDATOR_REVIEWER } from './AutoCuration.types'
 import { toAutoCurationHTTPError } from './AutoCuration.errors'
 import { withCollectionLock } from './collectionLock'
 import { syncCurationThread } from './slackThreads'
@@ -981,5 +982,10 @@ async function syncItemCollectionThread(itemId: string): Promise<void> {
     }
   } catch (error) {
     // Best effort: the curation is already stored, and the next sync fixes the reactions.
+    logger.warn(
+      `Error syncing the Slack thread of item ${itemId}'s collection: ${
+        (error as Error).message
+      }`
+    )
   }
 }

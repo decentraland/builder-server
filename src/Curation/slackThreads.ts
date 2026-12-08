@@ -19,6 +19,8 @@ import { collectionLink, describeAddress } from './slack'
 import { getCurationReactions } from './slackReactions'
 
 const CHANNEL_KEY = 'SLACK_CURATION_CHANNEL'
+// The validator request waits this long for a notice being posted; past it the run goes without the thread.
+const VALIDATION_THREAD_WAIT_MS = 2000
 const CHANNEL_ID_PATTERN = /^[CG][A-Z0-9]{6,}$/
 const logger = createConsoleLogComponent().getLogger('CurationSlackThreads')
 
@@ -92,8 +94,8 @@ export function syncCurationThread(collectionId: string): Promise<void> {
 }
 
 /**
- * The thread the validator job replies in: the stored one, waiting for a notice being posted so a new review's root is
- * there. It posts nothing to Slack, since it delays the request to the validator. Undefined without a thread.
+ * The thread the validator job replies in: the stored one, waiting briefly for a notice being posted so a new review's
+ * root is there. It posts nothing to Slack, since it delays the request to the validator. Undefined without a thread.
  */
 export async function getValidationThread(
   collectionId: string
@@ -102,7 +104,7 @@ export async function getValidationThread(
   if (!channel) {
     return undefined
   }
-  const thread = await withThreadLock(
+  const lookup = withThreadLock(
     collectionId,
     'preparing the validation thread',
     async () => {
@@ -111,6 +113,13 @@ export async function getValidationThread(
       )
       return collection ? findCurrentThread(collection.id, channel) : undefined
     }
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), VALIDATION_THREAD_WAIT_MS)
+  })
+  const thread = await Promise.race([lookup, timeout]).finally(
+    () => timer && clearTimeout(timer)
   )
   return thread
     ? { channel: thread.channel_id, threadTs: thread.ts }

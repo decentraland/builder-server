@@ -530,6 +530,24 @@ describe('when the validator needs the thread to post its run in', () => {
     })
   })
 
+  describe('and a notice holds the thread for longer than the request can wait', () => {
+    beforeEach(() => {
+      jest.useFakeTimers()
+      giveThread()
+      mockFindCollection.mockReturnValue(new Promise(() => undefined) as never)
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('should answer no thread after a short wait', async () => {
+      const answer = getValidationThread(collectionId)
+      jest.advanceTimersByTime(2000)
+      await expect(answer).resolves.toBeUndefined()
+    })
+  })
+
   describe('and the collection has none yet', () => {
     it('should answer no thread without posting to Slack, so the request to the validator is not delayed', async () => {
       await expect(getValidationThread(collectionId)).resolves.toBeUndefined()

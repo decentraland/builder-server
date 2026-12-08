@@ -104,7 +104,11 @@ export type SubmittedChanges = {
   items: ItemAttributes[]
   previousStatus?: CurationStatus
   latestStartId?: string
+  /** Past the owner's daily limit the changes go to a curator without an automated review. */
+  limitReached?: boolean
 }
+
+export const LIMIT_REACHED_REASON = 'limit_reached'
 
 export function getStartOfTodayUTC(now = new Date()): Date {
   return new Date(
@@ -255,9 +259,8 @@ export class AutoCurationService {
   }
 
   /**
-   * Reads what a creator's request would send to the validator, refusing it while a run is in flight or past the
-   * daily limit, before the request is stored. Null when the review flow is off or the collection has nothing a
-   * validator could judge.
+   * Reads what a creator's request would send to the validator, refusing it while a run is in flight, before the
+   * request is stored. Null when the review flow is off or the collection has nothing a validator could judge.
    */
   async prepareChanges(
     collectionId: string,
@@ -281,16 +284,21 @@ export class AutoCurationService {
       if (await this.isValidationInProgress(collectionId)) {
         throw new ValidationInProgressError(collectionId)
       }
-      const retryAt = await this.getDailyLimitRetryAt(collection.eth_address)
-      if (retryAt) {
-        throw new ValidationLimitReachedError(collectionId, retryAt)
-      }
     }
+    const limitReached =
+      items.length > 0 &&
+      !!(await this.getDailyLimitRetryAt(collection.eth_address))
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED
     )
-    return { collection, items, previousStatus, latestStartId: latestStart?.id }
+    return {
+      collection,
+      items,
+      previousStatus,
+      latestStartId: latestStart?.id,
+      limitReached,
+    }
   }
 
   /**
@@ -335,6 +343,16 @@ export class AutoCurationService {
             ...(note ? { note } : {}),
           },
         })
+        if (changes.limitReached) {
+          await CollectionEvent.record({
+            collection_id: collection.id,
+            type: CollectionEventType.REVIEW_HUMAN_REQUIRED,
+            actor: CollectionEventActor.SYSTEM,
+            actor_address: null,
+            payload: { reason: LIMIT_REACHED_REASON },
+          })
+          return undefined
+        }
         return this.recordStart(collection, items, 'changes')
       })
       this.sendInBackground(started)

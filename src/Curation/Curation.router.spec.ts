@@ -25,7 +25,6 @@ import { AutoCurationService } from './AutoCuration.service'
 import {
   CollectionBusyError,
   ValidationInProgressError,
-  ValidationLimitReachedError,
 } from './AutoCuration.errors'
 import { withCollectionLock } from './collectionLock'
 import { STATUS_CODES } from '../common/HTTPError'
@@ -1984,20 +1983,6 @@ describe('when handling a request', () => {
 
       await expect(router.insertCollectionCuration(req)).rejects.toMatchObject({
         statusCode: STATUS_CODES.conflict,
-      })
-      expect(createSpy).not.toHaveBeenCalled()
-    })
-
-    it('should answer 429 with the time to retry past the daily limit, without storing the request', async () => {
-      const retryAt = new Date('2026-11-12T00:00:00.000Z')
-      ;(AutoCurationService.prototype
-        .prepareChanges as jest.Mock).mockRejectedValueOnce(
-        new ValidationLimitReachedError('some id', retryAt)
-      )
-
-      await expect(router.insertCollectionCuration(req)).rejects.toMatchObject({
-        statusCode: STATUS_CODES.tooManyRequests,
-        data: { id: 'some id', retryAt: retryAt.toISOString() },
       })
       expect(createSpy).not.toHaveBeenCalled()
     })

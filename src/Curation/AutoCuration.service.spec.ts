@@ -1805,13 +1805,26 @@ describe('AutoCurationService', () => {
         ])
       })
 
-      it('should refuse the request with the time to retry', async () => {
-        await expect(submit(CurationStatus.APPROVED)).rejects.toEqual(
+      it('should hand the changes to a curator without an automated review', async () => {
+        await submit(CurationStatus.APPROVED)
+
+        expect(mockRecordEvent).toHaveBeenCalledWith(
           expect.objectContaining({
-            retryAt: new Date('2026-09-30T00:00:00.000Z'),
+            type: CollectionEventType.CHANGES_SUBMITTED,
           })
         )
-        expect(mockRecordEvent).not.toHaveBeenCalled()
+        expect(mockRecordEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_HUMAN_REQUIRED,
+            payload: { reason: 'limit_reached' },
+          })
+        )
+        expect(mockRecordEvent).not.toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_AUTOMATED_STARTED,
+          })
+        )
+        expect(mockSendValidation).not.toHaveBeenCalled()
       })
     })
 

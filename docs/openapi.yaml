@@ -1002,7 +1002,8 @@ paths:
       description: |
         Opens a new review request for a published collection: the creator's "publish changes" or "request review
         again", or a committee member picking a never-requested collection up. Answers 400 while one is pending.
-        A creator's changes are announced in the curators' Slack channel.
+        A creator's changes are announced in the curators' Slack channel. Past the owner's daily limit of automated
+        reviews, the changes go to a curator without one.
       parameters:
         - $ref: '#/components/parameters/CollectionId'
       requestBody:
@@ -1029,8 +1030,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: An automated review of the collection is running (only with the automated review flow on)
-        '429':
-          description: The collection used today's automated reviews; `data.retryAt` says when it can try again (only with the automated review flow on)
     patch:
       operationId: updateCollectionCuration
       tags: [Curations]
@@ -2750,7 +2749,7 @@ components:
             Depends on the type: `review.automated_started` holds `{ validationId, trigger, itemIds }`,
             `review.automated_passed` / `review.automated_rejected` / `review.automated_error` hold the validation result,
             `review.automated_error` may also be `{ reason: "sweep_exhausted", validationId }`,
-            `review.human_required` holds `{ reason: "third_party" }` or `{ reason: "unsupported_items", validationId, items }`,
+            `review.human_required` holds `{ reason: "third_party" }`, `{ reason: "limit_reached" }` or `{ reason: "unsupported_items", validationId, items }`,
             `review.appeal_requested` holds `{ note }`, `review.assigned` holds `{ assignee }`,
             `review.approved` holds `{ note? }`, `review.rejected` holds `{ rejectionReasons, rejectionMessage }`,
             `changes.submitted` holds `{ itemIds, note? }`, `review.comment` holds `{ message, itemId? }`.

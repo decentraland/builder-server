@@ -7,19 +7,19 @@ export class CollectionSlackThread extends Model<CollectionSlackThreadAttributes
   static tableName = 'collection_slack_threads'
   static withTimestamps = false
 
-  static record(
+  /** created_at comes from the database clock, so the newest thread is the same whichever instance recorded it. */
+  static async record(
     collectionId: string,
     channelId: string,
     ts: string
   ): Promise<CollectionSlackThreadAttributes> {
-    return this.create<CollectionSlackThreadAttributes>({
-      id: uuid(),
-      collection_id: collectionId,
-      channel_id: channelId,
-      ts,
-      reactions: [],
-      created_at: new Date(),
-    })
+    const rows = await this.query<CollectionSlackThreadAttributes>(SQL`
+      INSERT INTO ${raw(
+        this.tableName
+      )} (id, collection_id, channel_id, ts, reactions)
+        VALUES (${uuid()}, ${collectionId}, ${channelId}, ${ts}, ${[]})
+        RETURNING *`)
+    return rows[0]
   }
 
   static async findLatestByCollectionId(

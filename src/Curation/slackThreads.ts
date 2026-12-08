@@ -53,6 +53,10 @@ export function postToCurationThread(
       return
     }
     const text = await buildText(collection)
+    // A new review with nothing to announce has no thread of its own: the previous review's root keeps its final state.
+    if (!text && placement === 'newThread') {
+      return
+    }
     const thread = !text
       ? await CollectionSlackThread.findLatestByCollectionId(collectionId)
       : placement === 'newThread'
@@ -87,7 +91,10 @@ export function syncCurationThread(collectionId: string): Promise<void> {
   }).then(() => undefined)
 }
 
-/** The thread the validator job replies in, started if the collection has none. Undefined without Slack. */
+/**
+ * The thread the validator job replies in: the stored one, waiting for a notice being posted so a new review's root is
+ * there. It posts nothing to Slack, since it delays the request to the validator. Undefined without a thread.
+ */
 export async function getValidationThread(
   collectionId: string
 ): Promise<ValidationSlackThread | undefined> {
@@ -102,7 +109,7 @@ export async function getValidationThread(
       const collection = await Collection.findOne<CollectionAttributes>(
         collectionId
       )
-      return collection ? findOrStartThread(collection, channel) : undefined
+      return collection ? findCurrentThread(collection.id, channel) : undefined
     }
   )
   return thread

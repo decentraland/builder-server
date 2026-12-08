@@ -1116,6 +1116,12 @@ describe('AutoCurationService', () => {
         )
       })
 
+      it('should leave the reactions to its notice instead of syncing them a second time', async () => {
+        await service.handleValidationResult(dbCollectionMock.id, result)
+
+        expect(mockSyncThread).not.toHaveBeenCalled()
+      })
+
       describe("and the request is still the validator's earlier rejection", () => {
         beforeEach(() => {
           mockFindLatestCuration.mockResolvedValue({

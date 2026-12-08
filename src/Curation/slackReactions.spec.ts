@@ -145,7 +145,12 @@ describe('when picking the reactions of a review thread', () => {
   })
 
   describe.each([
-    ['an error', verdict(CollectionEventType.REVIEW_AUTOMATED_ERROR)],
+    [
+      'an error the sweep gave up on',
+      verdict(CollectionEventType.REVIEW_AUTOMATED_ERROR, {
+        reason: 'sweep_exhausted',
+      }),
+    ],
     [
       'a hand-off of unsupported items',
       verdict(CollectionEventType.REVIEW_HUMAN_REQUIRED, {
@@ -167,6 +172,20 @@ describe('when picking the reactions of a review thread', () => {
           verdict: endedWith,
         })
       ).toEqual(['white_circle'])
+    })
+  })
+
+  describe('and the automated review hit an error the sweep re-sends', () => {
+    it('should keep showing it as running', () => {
+      expect(
+        pickCurationReactions({
+          curation: pending,
+          ...running,
+          verdict: verdict(CollectionEventType.REVIEW_AUTOMATED_ERROR, {
+            retryable: true,
+          }),
+        })
+      ).toEqual(['hourglass_flowing_sand'])
     })
   })
 

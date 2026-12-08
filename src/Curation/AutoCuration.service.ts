@@ -475,8 +475,10 @@ export class AutoCurationService {
       this.doHandleValidationResult(collectionId, result)
     )
     await sendNotices(notices)
-    // A rejection has no notice of its own: the validator's run summary already says it in the thread.
-    await syncCurationThread(collectionId)
+    // A rejection has no notice of its own (the validator's run summary says it in the thread); a notice syncs by itself.
+    if (!notices.some((notice) => notice.collectionId === collectionId)) {
+      void syncCurationThread(collectionId)
+    }
   }
 
   async getEvents(
@@ -1191,7 +1193,8 @@ export class AutoCurationService {
     try {
       await this.doSendValidation(started)
     } finally {
-      await syncCurationThread(started.collection.id)
+      // Not awaited: Slack must not slow the creator's request down.
+      void syncCurationThread(started.collection.id)
     }
   }
 

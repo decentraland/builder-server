@@ -223,6 +223,20 @@ describe('when a notice follows in a collection with a thread', () => {
     })
   })
 
+  describe('and a new review has nothing to announce', () => {
+    it("should neither start a thread nor touch the previous review's root", async () => {
+      await postToCurationThread(
+        collectionId,
+        async () => undefined,
+        'newThread'
+      )
+
+      expect(posted).toHaveLength(0)
+      expect(storedThreads()).toHaveLength(1)
+      expect(getCurationReactions).not.toHaveBeenCalled()
+    })
+  })
+
   describe("and Slack answers that the thread's root is gone", () => {
     beforeEach(() => {
       postAnswers = [{ ok: false, error: 'thread_not_found' }]
@@ -517,23 +531,9 @@ describe('when the validator needs the thread to post its run in', () => {
   })
 
   describe('and the collection has none yet', () => {
-    it('should start one first', async () => {
-      await expect(getValidationThread(collectionId)).resolves.toEqual({
-        channel: channelId,
-        threadTs: '1765000100.000001',
-      })
-      expect(posted).toHaveLength(1)
-      expect(storedThreads()).toHaveLength(1)
-    })
-  })
-
-  describe('and Slack is down', () => {
-    beforeEach(() => {
-      postAnswers = [{ ok: false, error: 'request_failed' }]
-    })
-
-    it('should answer no thread', async () => {
+    it('should answer no thread without posting to Slack, so the request to the validator is not delayed', async () => {
       await expect(getValidationThread(collectionId)).resolves.toBeUndefined()
+      expect(posted).toHaveLength(0)
     })
   })
 })

@@ -2,7 +2,11 @@ import { CollectionAttributes } from '../Collection/Collection.types'
 import { isTPCollection } from '../utils/urn'
 import { CollectionCuration } from './CollectionCuration/CollectionCuration.model'
 import { CollectionCurationAttributes } from './CollectionCuration/CollectionCuration.types'
-import { CollectionEvent } from './CollectionEvent/CollectionEvent.model'
+import {
+  CollectionEvent,
+  SWEEP_EXHAUSTED_REASON,
+  TOO_LARGE_REASON,
+} from './CollectionEvent/CollectionEvent.model'
 import {
   CollectionEventAttributes,
   CollectionEventType,
@@ -10,6 +14,8 @@ import {
 import { CurationStatus } from './Curation.types'
 import { ItemCuration } from './ItemCuration/ItemCuration.model'
 import { ValidationFinding, VALIDATOR_REVIEWER } from './AutoCuration.types'
+
+const FINAL_ERROR_REASONS = [SWEEP_EXHAUSTED_REASON, TOO_LARGE_REASON]
 
 export enum CurationReaction {
   ASSIGNED = 'eyes',
@@ -155,6 +161,11 @@ function pickAutomatedReaction({
         : CurationReaction.AUTOMATED_PASSED
     case CollectionEventType.REVIEW_AUTOMATED_REJECTED:
       return CurationReaction.AUTOMATED_REJECTED
+    case CollectionEventType.REVIEW_AUTOMATED_ERROR:
+      // The sweep re-sends the same validation until it gets a verdict or gives up with a final reason.
+      return FINAL_ERROR_REASONS.includes(String(verdict.payload.reason))
+        ? CurationReaction.AUTOMATED_UNDECIDED
+        : CurationReaction.AUTOMATED_RUNNING
     default:
       return CurationReaction.AUTOMATED_UNDECIDED
   }

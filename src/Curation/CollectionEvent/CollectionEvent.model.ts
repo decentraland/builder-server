@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid'
 import { Model, raw, SQL } from 'decentraland-server'
-import { Collection } from '../../Collection'
+import { Collection } from '../../Collection/Collection.model'
 import {
   CollectionEventAttributes,
   CollectionEventType,
@@ -154,7 +154,7 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
         ORDER BY created_at DESC, id DESC`)
   }
 
-  /** The review starts and unsent-request errors since a date on every collection the address owns now, newest first. */
+  /** The review starts and unsent-request errors since a date on every collection the address owns now. */
   static findAttemptEventsByOwnerSince(
     owner: string,
     since: Date
@@ -164,14 +164,13 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
         FROM ${raw(this.tableName)}
         WHERE collection_id IN (
             SELECT id FROM ${raw(Collection.tableName)}
-              WHERE LOWER(eth_address) = ${owner.toLowerCase()}
+              WHERE eth_address = ${owner.toLowerCase()}
           )
           AND created_at >= ${since}
           AND type = ANY(${[
             CollectionEventType.REVIEW_AUTOMATED_STARTED,
             CollectionEventType.REVIEW_AUTOMATED_ERROR,
-          ]})
-        ORDER BY created_at DESC, id DESC`)
+          ]})`)
   }
 
   static findPageByCollectionId(

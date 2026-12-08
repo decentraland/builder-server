@@ -114,11 +114,11 @@ export function getStartOfTodayUTC(now = new Date()): Date {
 
 /** Counts the automated reviews a creator used: every start that is not a sweep re-send, an edit run or a request that was never sent. */
 export function countValidationAttempts(
-  eventsNewestFirst: CollectionEventAttributes[]
+  events: CollectionEventAttributes[]
 ): number {
   // A start whose request never reached the topic did not run; it is not held against the creator.
   const unsentValidationIds = new Set(
-    eventsNewestFirst
+    events
       .filter(
         (event) =>
           event.type === CollectionEventType.REVIEW_AUTOMATED_ERROR &&
@@ -127,7 +127,7 @@ export function countValidationAttempts(
       .map((event) => event.payload.validationId)
   )
   let attempts = 0
-  for (const event of eventsNewestFirst) {
+  for (const event of events) {
     if (
       event.type === CollectionEventType.REVIEW_AUTOMATED_STARTED &&
       !UNCOUNTED_TRIGGERS.includes(
@@ -483,9 +483,11 @@ export class AutoCurationService {
 
     return {
       ...generatePaginatedResponse(results, total, limit, page),
-      reviewsUsedToday: collection
-        ? await this.countReviewsUsedToday(collection.eth_address)
-        : 0,
+      // Third Party collections never run automated reviews. Managers see it too: their requests use it.
+      reviewsUsedToday:
+        collection && !isTPCollection(collection)
+          ? await this.countReviewsUsedToday(collection.eth_address)
+          : 0,
     }
   }
 
@@ -728,26 +730,33 @@ export class AutoCurationService {
       throw new ValidationInProgressError(collectionId)
     }
 
-    const retryAt = await this.getDailyLimitRetryAt(collection.eth_address)
-    if (retryAt) {
-      throw new ValidationLimitReachedError(collectionId, retryAt)
-    }
-
-    const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
-      collectionId,
-      CollectionEventType.REVIEW_AUTOMATED_STARTED
-    )
-    const itemsToValidate = await this.findItemsToRetry(collection, latestStart)
-    if (!itemsToValidate) {
-      throw new NothingToRevalidateError(collectionId)
-    }
-
-    // The start goes first: a reopened request with no run behind it would never be recovered by the sweep.
-    const started = await this.recordStart(
-      collection,
-      itemsToValidate,
-      'retry',
-      ethAddress
+    // The limit is the owner's, so retries on their other collections must not pass the same count at once.
+    const started = await withCollectionLock(
+      `review-limit:${collection.eth_address.toLowerCase()}`,
+      async () => {
+        const retryAt = await this.getDailyLimitRetryAt(collection.eth_address)
+        if (retryAt) {
+          throw new ValidationLimitReachedError(collectionId, retryAt)
+        }
+        const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
+          collectionId,
+          CollectionEventType.REVIEW_AUTOMATED_STARTED
+        )
+        const itemsToValidate = await this.findItemsToRetry(
+          collection,
+          latestStart
+        )
+        if (!itemsToValidate) {
+          throw new NothingToRevalidateError(collectionId)
+        }
+        // The start goes first: a reopened request with no run behind it would never be recovered by the sweep.
+        return this.recordStart(
+          collection,
+          itemsToValidate,
+          'retry',
+          ethAddress
+        )
+      }
     )
     if (latestCuration?.status === CurationStatus.REJECTED) {
       await this.createPendingCuration(collectionId)
@@ -1005,24 +1014,23 @@ export class AutoCurationService {
     return notices
   }
 
-  /** A sweep re-send or an edit run does not count: the changes supersede it, and its verdict is no longer the latest. */
+  /**
+   * A sweep re-send or an edit run does not count: the changes supersede it, and its verdict is no longer the latest.
+   * The daily limit is not checked again: the request passed it and is already stored, and a run on another of the
+   * owner's collections since would leave these changes without one.
+   */
   private async wasOvertaken(changes: SubmittedChanges): Promise<boolean> {
     const collectionId = changes.collection.id
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED
     )
-    if (
-      latestStart &&
+    return (
+      !!latestStart &&
       latestStart.id !== changes.latestStartId &&
       !UNCOUNTED_TRIGGERS.includes(
         latestStart.payload.trigger as ValidationTrigger
       )
-    ) {
-      return true
-    }
-    return (
-      (await this.getDailyLimitRetryAt(changes.collection.eth_address)) !== null
     )
   }
 

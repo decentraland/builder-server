@@ -1668,8 +1668,8 @@ describe('AutoCurationService', () => {
       })
     })
 
-    describe('and the daily limit was used up between the checks and the request being stored', () => {
-      it('should not start another run', async () => {
+    describe("and runs on the owner's other collections used up the daily limit between the checks and the request being stored", () => {
+      it('should still review the changes it accepted', async () => {
         const changes = (await service.prepareChanges(
           dbCollectionMock.id,
           CurationStatus.APPROVED
@@ -1684,8 +1684,12 @@ describe('AutoCurationService', () => {
 
         await service.onChangesSubmitted(changes, ethAddress)
 
-        expect(mockRecordEvent).not.toHaveBeenCalled()
-        expect(mockSendValidation).not.toHaveBeenCalled()
+        expect(mockRecordEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_AUTOMATED_STARTED,
+            payload: expect.objectContaining({ trigger: 'changes' }),
+          })
+        )
       })
     })
 

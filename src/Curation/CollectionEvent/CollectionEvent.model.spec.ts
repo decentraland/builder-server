@@ -98,3 +98,32 @@ describe('when finding the hashes the validator judged', () => {
     expect(text).not.toContain('LIMIT')
   })
 })
+
+describe("when finding the day's review starts of an owner", () => {
+  let querySpy: jest.SpyInstance
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  beforeEach(() => {
+    querySpy = jest.spyOn(CollectionEvent, 'query').mockResolvedValue([])
+  })
+
+  it('should read the starts and errors of every collection the address owns since the date', async () => {
+    const since = new Date('2026-09-29T00:00:00.000Z')
+    await CollectionEvent.findAttemptEventsByOwnerSince('0xABC', since)
+
+    const statement = querySpy.mock.calls[0][0]
+    const text = statement.text.replace(/\s+/g, ' ')
+    expect(text).toContain(
+      'WHERE collection_id IN ( SELECT id FROM collections WHERE eth_address = $1 )'
+    )
+    expect(text).toContain('AND created_at >= $2 AND type = ANY($3)')
+    expect(statement.values).toEqual([
+      '0xabc',
+      since,
+      ['review.automated_started', 'review.automated_error'],
+    ])
+  })
+})

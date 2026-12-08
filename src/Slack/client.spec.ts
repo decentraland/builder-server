@@ -5,7 +5,6 @@ import {
   escapeSlackText,
   postSlackMessage,
   removeReaction,
-  sendSlackMessage,
 } from './client'
 
 jest.mock('node-fetch')
@@ -45,8 +44,10 @@ describe('when sending a Slack message', () => {
       mockEnvGet.mockReturnValue('')
     })
 
-    it('should not call Slack and resolve to undefined', async () => {
-      await expect(sendSlackMessage(message)).resolves.toBeUndefined()
+    it('should not call Slack and answer that it was not posted', async () => {
+      await expect(postSlackMessage(message)).resolves.toEqual(
+        expect.objectContaining({ ok: false })
+      )
       expect(mockFetch).not.toHaveBeenCalled()
     })
   })
@@ -68,7 +69,8 @@ describe('when sending a Slack message', () => {
       })
 
       it('should post the message with the bot token, without link previews, and resolve to where it landed', async () => {
-        await expect(sendSlackMessage(message)).resolves.toEqual({
+        await expect(postSlackMessage(message)).resolves.toEqual({
+          ok: true,
           channel: 'C0123456789',
           ts: '1765000000.000100',
         })
@@ -94,8 +96,10 @@ describe('when sending a Slack message', () => {
         mockSlackResponse({ ok: false, error: 'not_in_channel' })
       })
 
-      it('should resolve to undefined without throwing', async () => {
-        await expect(sendSlackMessage(message)).resolves.toBeUndefined()
+      it('should answer that it was not posted without throwing', async () => {
+        await expect(postSlackMessage(message)).resolves.toEqual(
+          expect.objectContaining({ ok: false })
+        )
       })
     })
 
@@ -109,7 +113,7 @@ describe('when sending a Slack message', () => {
       })
 
       it('should post it with the thread ts', async () => {
-        await sendSlackMessage({ ...message, thread_ts: '1765000000.000100' })
+        await postSlackMessage({ ...message, thread_ts: '1765000000.000100' })
         expect(JSON.parse(String(mockFetch.mock.calls[0][1]?.body))).toEqual(
           expect.objectContaining({ thread_ts: '1765000000.000100' })
         )
@@ -133,11 +137,13 @@ describe('when sending a Slack message', () => {
         mockSlackResponse('<html>Bad Gateway</html>', 502)
       })
 
-      it('should resolve to undefined and log the HTTP status', async () => {
+      it('should answer that it was not posted and log the HTTP status', async () => {
         const stderr = jest
           .spyOn(process.stderr, 'write')
           .mockImplementation(() => true)
-        await expect(sendSlackMessage(message)).resolves.toBeUndefined()
+        await expect(postSlackMessage(message)).resolves.toEqual(
+          expect.objectContaining({ ok: false })
+        )
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining('502'))
       })
     })
@@ -147,8 +153,10 @@ describe('when sending a Slack message', () => {
         mockFetch.mockRejectedValueOnce(new Error('network down'))
       })
 
-      it('should resolve to undefined without throwing', async () => {
-        await expect(sendSlackMessage(message)).resolves.toBeUndefined()
+      it('should answer that it was not posted without throwing', async () => {
+        await expect(postSlackMessage(message)).resolves.toEqual(
+          expect.objectContaining({ ok: false })
+        )
       })
     })
   })

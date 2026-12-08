@@ -1,5 +1,4 @@
 import { isCommitteeMember } from '../Committee/utils'
-import { CollectionAttributes } from '../Collection/Collection.types'
 import { isTPCollection } from '../utils/urn'
 import { CurationStatus } from './Curation.types'
 import {
@@ -25,7 +24,7 @@ export const curationNotifications = {
     itemCount: number,
     publisherAddress: string
   ): Promise<void> {
-    await notify(
+    await postToCurationThread(
       collectionId,
       async (collection) => {
         const publisher = await describeAddress(publisherAddress, 'creator')
@@ -54,7 +53,7 @@ export const curationNotifications = {
   ): Promise<void> {
     const placement: ThreadPlacement =
       previousStatus === CurationStatus.APPROVED ? 'newThread' : 'reply'
-    await notify(
+    await postToCurationThread(
       collectionId,
       async (collection) => {
         const isOwner =
@@ -81,7 +80,7 @@ export const curationNotifications = {
     assignee: string | null,
     actorAddress: string
   ): Promise<void> {
-    await notify(collectionId, async (collection) => {
+    await postToCurationThread(collectionId, async (collection) => {
       if (!assignee) {
         const actor = await describeAddress(actorAddress, 'curator')
         return `👤 ${link(collection)} was unassigned by ${actor}.`
@@ -103,7 +102,7 @@ export const curationNotifications = {
     verdict: CurationVerdict,
     curatorAddress: string
   ): Promise<void> {
-    await notify(collectionId, async (collection) => {
+    await postToCurationThread(collectionId, async (collection) => {
       const curator = await describeAddress(curatorAddress, 'curator')
       const emoji = verdict === CurationStatus.APPROVED ? '✅' : '❌'
       return `${emoji} ${link(collection)} was ${verdict} by ${curator}.`
@@ -116,7 +115,7 @@ export const curationNotifications = {
     authorAddress: string,
     message: string
   ): Promise<void> {
-    await notify(collectionId, async (collection) => {
+    await postToCurationThread(collectionId, async (collection) => {
       const author = await describeAddress(authorAddress, 'creator')
       const line = toOneLine(message)
       // Cut before escaping so an entity is never split.
@@ -135,7 +134,7 @@ export const curationNotifications = {
     collectionId: string,
     reason: string
   ): Promise<void> {
-    await notify(
+    await postToCurationThread(
       collectionId,
       async (collection) =>
         `⚠️ No automated review for ${link(
@@ -143,12 +142,4 @@ export const curationNotifications = {
         )}: ${reason}. It needs a curator review without it.`
     )
   },
-}
-
-function notify(
-  collectionId: string,
-  buildText: (collection: CollectionAttributes) => Promise<string | undefined>,
-  placement?: ThreadPlacement
-): Promise<void> {
-  return postToCurationThread(collectionId, buildText, placement)
 }

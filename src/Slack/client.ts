@@ -3,7 +3,8 @@ import { env } from 'decentraland-commons'
 import { createConsoleLogComponent } from '@well-known-components/logger'
 
 const SLACK_API_URL = 'https://slack.com/api'
-const REQUEST_TIMEOUT_MS = 10 * 1000
+// Short, because the thread lock is held across calls and another instance only waits a few seconds for it.
+const REQUEST_TIMEOUT_MS = 5 * 1000
 const logger = createConsoleLogComponent().getLogger('Slack')
 
 export type SlackBlock = {
@@ -61,17 +62,9 @@ export function escapeSlackText(text: string): string {
 }
 
 /**
- * Posts a message with the bot token in SLACK_BOT_TOKEN and answers where it landed, or undefined when it was not
- * posted. Best effort: an unset token skips the send, and any failure is logged, never thrown.
+ * Posts a message with the bot token in SLACK_BOT_TOKEN and answers where it landed, or Slack's error code. Best
+ * effort: an unset token skips the send, and any failure is logged, never thrown.
  */
-export async function sendSlackMessage(
-  message: SlackMessage
-): Promise<SlackMessageRef | undefined> {
-  const result = await postSlackMessage(message)
-  return result.ok ? { channel: result.channel, ts: result.ts } : undefined
-}
-
-/** sendSlackMessage with Slack's error code, for callers that react to a missing thread. */
 export async function postSlackMessage(
   message: SlackMessage
 ): Promise<SlackResult<SlackMessageRef>> {

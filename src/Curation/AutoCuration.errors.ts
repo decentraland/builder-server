@@ -8,7 +8,7 @@ export class ValidationInProgressError extends Error {
 
 export class ValidationLimitReachedError extends Error {
   constructor(public id: string, public retryAt: Date) {
-    super('The daily validation limit for this collection was reached')
+    super("The daily validation limit of the collection's creator was reached")
   }
 }
 

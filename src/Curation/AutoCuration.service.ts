@@ -112,10 +112,7 @@ export function getStartOfTodayUTC(now = new Date()): Date {
   )
 }
 
-/**
- * Counts the automated reviews a creator used: every start that is not a sweep re-send or an edit run, since the latest human
- * decision. Expects the day's events newest first.
- */
+/** Counts the automated reviews a creator used: every start that is not a sweep re-send, an edit run or a request that was never sent. */
 export function countValidationAttempts(
   eventsNewestFirst: CollectionEventAttributes[]
 ): number {
@@ -131,9 +128,6 @@ export function countValidationAttempts(
   )
   let attempts = 0
   for (const event of eventsNewestFirst) {
-    if (HUMAN_DECISION_EVENT_TYPES.includes(event.type)) {
-      break
-    }
     if (
       event.type === CollectionEventType.REVIEW_AUTOMATED_STARTED &&
       !UNCOUNTED_TRIGGERS.includes(
@@ -287,7 +281,7 @@ export class AutoCurationService {
       if (await this.isValidationInProgress(collectionId)) {
         throw new ValidationInProgressError(collectionId)
       }
-      const retryAt = await this.getDailyLimitRetryAt(collectionId)
+      const retryAt = await this.getDailyLimitRetryAt(collection.eth_address)
       if (retryAt) {
         throw new ValidationLimitReachedError(collectionId, retryAt)
       }
@@ -473,18 +467,26 @@ export class AutoCurationService {
     limit: number,
     canSeeValidationIds: boolean
   ): Promise<CollectionEventsPage<CollectionEventAttributes>> {
-    const rows = await CollectionEvent.findPageByCollectionId(
-      collectionId,
-      limit,
-      getOffset(page, limit)
-    )
+    const [rows, collection] = await Promise.all([
+      CollectionEvent.findPageByCollectionId(
+        collectionId,
+        limit,
+        getOffset(page, limit)
+      ),
+      Collection.findOne<CollectionAttributes>(collectionId),
+    ])
     const total = Number(rows[0]?.total_count ?? 0)
     const results = rows.map((row) => {
       const event = utils.omit<CollectionEventAttributes>(row, ['total_count'])
       return canSeeValidationIds ? event : redactCollectionEvent(event)
     })
 
-    return generatePaginatedResponse(results, total, limit, page)
+    return {
+      ...generatePaginatedResponse(results, total, limit, page),
+      reviewsUsedToday: collection
+        ? await this.countReviewsUsedToday(collection.eth_address)
+        : 0,
+    }
   }
 
   /** Re-sends validations that ended in a retryable error, or whose start is older than the stale threshold and got no verdict. */
@@ -726,7 +728,7 @@ export class AutoCurationService {
       throw new ValidationInProgressError(collectionId)
     }
 
-    const retryAt = await this.getDailyLimitRetryAt(collectionId)
+    const retryAt = await this.getDailyLimitRetryAt(collection.eth_address)
     if (retryAt) {
       throw new ValidationLimitReachedError(collectionId, retryAt)
     }
@@ -1019,7 +1021,9 @@ export class AutoCurationService {
     ) {
       return true
     }
-    return (await this.getDailyLimitRetryAt(collectionId)) !== null
+    return (
+      (await this.getDailyLimitRetryAt(changes.collection.eth_address)) !== null
+    )
   }
 
   private async reopenValidatorRejection(collectionId: string): Promise<void> {
@@ -1323,18 +1327,21 @@ export class AutoCurationService {
     return false
   }
 
-  /** Returns when validations are allowed again if the daily limit was reached, null otherwise. */
-  private async getDailyLimitRetryAt(
-    collectionId: string
-  ): Promise<Date | null> {
-    const startOfToday = getStartOfTodayUTC()
-    const todaysEvents = await CollectionEvent.findByCollectionIdSince(
-      collectionId,
-      startOfToday
+  /** The automated reviews used today across every collection of the owner. */
+  async countReviewsUsedToday(owner: string): Promise<number> {
+    return countValidationAttempts(
+      await CollectionEvent.findAttemptEventsByOwnerSince(
+        owner,
+        getStartOfTodayUTC()
+      )
     )
-    return countValidationAttempts(todaysEvents) >=
+  }
+
+  /** Returns when the owner's collections may be validated again if the daily limit was reached, null otherwise. */
+  private async getDailyLimitRetryAt(owner: string): Promise<Date | null> {
+    return (await this.countReviewsUsedToday(owner)) >=
       MAX_VALIDATION_ATTEMPTS_PER_DAY
-      ? new Date(startOfToday.getTime() + DAY_MS)
+      ? new Date(getStartOfTodayUTC().getTime() + DAY_MS)
       : null
   }
 

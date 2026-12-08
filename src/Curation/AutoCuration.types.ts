@@ -71,6 +71,8 @@ export type CollectionEventsPage<T> = {
   pages: number
   page: number
   limit: number
+  // Across every collection of the owner: the daily limit is the creator's, not the collection's.
+  reviewsUsedToday: number
 }
 
 // Generous bounds: the body is signed by the validator, and a 400 makes SQS re-run the whole collection.

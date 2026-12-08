@@ -1158,8 +1158,9 @@ paths:
       summary: Request an automated review
       description: |
         Runs the automated review of a published collection again, after it changed or the last run failed. Only the
-        collection creator or a manager can call it, up to 5 automated reviews per collection per UTC day. Answers 404
-        while the automated review flow is off.
+        collection creator or a manager can call it. A creator gets 5 automated reviews per UTC day across all their
+        collections, a manager's request using the creator's; the first review after a publication always runs and
+        counts. Answers 404 while the automated review flow is off.
       parameters:
         - $ref: '#/components/parameters/CollectionId'
       responses:
@@ -2785,6 +2786,9 @@ components:
               type: integer
             limit:
               type: integer
+            reviewsUsedToday:
+              type: integer
+              description: Automated reviews the collection's creator used today (UTC) across all their collections, out of 5
 
     ValidationFinding:
       type: object

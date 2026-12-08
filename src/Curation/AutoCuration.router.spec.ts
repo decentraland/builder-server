@@ -71,7 +71,7 @@ const mockRecordEventOnce = CollectionEvent.recordOnce as jest.Mock
 const mockRecordEvent = CollectionEvent.record as jest.Mock
 const mockFindLatestEvent = CollectionEvent.findLatestByCollectionId as jest.Mock
 const mockFindLatestEventByType = CollectionEvent.findLatestByCollectionIdAndType as jest.Mock
-const mockFindEventsSince = CollectionEvent.findByCollectionIdSince as jest.Mock
+const mockFindAttemptEvents = CollectionEvent.findAttemptEventsByOwnerSince as jest.Mock
 const mockFindEventsPage = CollectionEvent.findPageByCollectionId as jest.Mock
 const mockFindLatestCuration = CollectionCuration.findLatestByCollectionId as jest.Mock
 
@@ -559,6 +559,7 @@ describe('AutoCuration router', () => {
         items: [],
       })
       mockFindEventsPage.mockResolvedValue([{ ...aiEvent, total_count: '1' }])
+      mockFindAttemptEvents.mockResolvedValue([])
     })
 
     describe('and the caller is neither on the committee nor manages the collection', () => {
@@ -612,6 +613,7 @@ describe('AutoCuration router', () => {
                 pages: 1,
                 page: 1,
                 limit: 10,
+                reviewsUsedToday: 0,
               },
             })
           })
@@ -661,7 +663,7 @@ describe('AutoCuration router', () => {
         eth_address: wallet.address,
       })
       ;(Item.hasPublishedItems as jest.Mock).mockResolvedValue(true)
-      mockFindEventsSince.mockResolvedValue([])
+      mockFindAttemptEvents.mockResolvedValue([])
     })
 
     describe('and the collection is not published', () => {
@@ -715,7 +717,7 @@ describe('AutoCuration router', () => {
     describe('and the daily limit was reached', () => {
       beforeEach(() => {
         mockFindLatestEventByType.mockResolvedValue(undefined)
-        mockFindEventsSince.mockResolvedValue([
+        mockFindAttemptEvents.mockResolvedValue([
           ...Array.from({ length: MAX_VALIDATION_ATTEMPTS_PER_DAY - 1 }, () =>
             buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
               trigger: 'retry',

@@ -86,6 +86,7 @@ const mockFindLatestEvent = CollectionEvent.findLatestByCollectionId as jest.Moc
 const mockFindLatestEventByType = CollectionEvent.findLatestByCollectionIdAndType as jest.Mock
 const mockFindLatestEventByTypes = CollectionEvent.findLatestByCollectionIdAndTypes as jest.Mock
 const mockFindEventsSince = CollectionEvent.findByCollectionIdSince as jest.Mock
+const mockFindAttemptEvents = CollectionEvent.findAttemptEventsByOwnerSince as jest.Mock
 const mockFindEventsPage = CollectionEvent.findPageByCollectionId as jest.Mock
 const mockFindStaleAutomatedStarted = CollectionEvent.findStaleAutomatedStarted as jest.Mock
 const mockFindJudgedHashes = CollectionEvent.findJudgedHashesByCollectionId as jest.Mock
@@ -206,7 +207,7 @@ describe('AutoCurationService', () => {
       ).toBe(1)
     })
 
-    it('should stop counting at the latest human decision', () => {
+    it('should keep counting past a human decision', () => {
       expect(
         countValidationAttempts([
           buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
@@ -220,7 +221,7 @@ describe('AutoCurationService', () => {
             trigger: 'publish',
           }),
         ])
-      ).toBe(1)
+      ).toBe(3)
     })
   })
 
@@ -239,7 +240,7 @@ describe('AutoCurationService', () => {
         created_at: new Date('2026-09-29T14:00:00.000Z'),
       }
       mockFindCollection.mockResolvedValue(dbCollectionMock)
-      mockFindEventsSince.mockResolvedValue([])
+      mockFindAttemptEvents.mockResolvedValue([])
       mockFindLatestEventByType.mockImplementation((_, type) =>
         Promise.resolve(
           type === CollectionEventType.REVIEW_AUTOMATED_STARTED
@@ -524,7 +525,7 @@ describe('AutoCurationService', () => {
         mockFindLatestEvent.mockResolvedValue(
           buildEvent(CollectionEventType.REVIEW_AUTOMATED_REJECTED)
         )
-        mockFindEventsSince.mockResolvedValue([
+        mockFindAttemptEvents.mockResolvedValue([
           buildEvent(CollectionEventType.REVIEW_AUTOMATED_REJECTED),
           ...[1, 2, 3].map(() =>
             buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
@@ -543,13 +544,13 @@ describe('AutoCurationService', () => {
         ])
       })
 
-      it('should only look at the events since today at 00:00 UTC', async () => {
+      it("should count today's reviews since 00:00 UTC across every collection of the owner", async () => {
         await service
           .requestValidation(dbCollectionMock.id, ethAddress)
           .catch(() => undefined)
 
-        expect(mockFindEventsSince).toHaveBeenCalledWith(
-          dbCollectionMock.id,
+        expect(mockFindAttemptEvents).toHaveBeenCalledWith(
+          dbCollectionMock.eth_address,
           new Date('2026-09-29T00:00:00.000Z')
         )
       })
@@ -569,12 +570,12 @@ describe('AutoCurationService', () => {
       })
     })
 
-    describe('and a curator decided after four of the five reviews of the day', () => {
+    describe('and a curator decided after four of the five reviews of the day were used', () => {
       beforeEach(() => {
         mockFindLatestEvent.mockResolvedValue(
           buildEvent(CollectionEventType.REVIEW_AUTOMATED_REJECTED)
         )
-        mockFindEventsSince.mockResolvedValue([
+        mockFindAttemptEvents.mockResolvedValue([
           buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
             trigger: 'retry',
           }),
@@ -590,16 +591,11 @@ describe('AutoCurationService', () => {
         ])
       })
 
-      it('should start a new validation', async () => {
-        await service.requestValidation(dbCollectionMock.id, ethAddress)
-
-        expect(mockRecordEvent).toHaveBeenCalledWith(
-          expect.objectContaining({
-            type: CollectionEventType.REVIEW_AUTOMATED_STARTED,
-            payload: expect.objectContaining({ trigger: 'retry' }),
-          })
-        )
-        expect(mockSendValidation).toHaveBeenCalledTimes(1)
+      it('should refuse it: a decision gives no reviews back', async () => {
+        await expect(
+          service.requestValidation(dbCollectionMock.id, ethAddress)
+        ).rejects.toThrow(ValidationLimitReachedError)
+        expect(mockSendValidation).not.toHaveBeenCalled()
       })
     })
 
@@ -1494,6 +1490,15 @@ describe('AutoCurationService', () => {
         { ...aiEvent, total_count: '7' },
         { ...curatorEvent, total_count: '7' },
       ])
+      mockFindCollection.mockResolvedValue(dbCollectionMock)
+      mockFindAttemptEvents.mockResolvedValue([
+        buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
+          trigger: 'publish',
+        }),
+        buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
+          trigger: 'retry',
+        }),
+      ])
     })
 
     describe('and the caller is not a committee member', () => {
@@ -1522,6 +1527,7 @@ describe('AutoCurationService', () => {
           pages: 4,
           page: 2,
           limit: 2,
+          reviewsUsedToday: 2,
         })
       })
     })
@@ -1559,7 +1565,7 @@ describe('AutoCurationService', () => {
         local_content_hash: 'newHash',
       }
       mockFindCollection.mockResolvedValue(dbCollectionMock)
-      mockFindEventsSince.mockResolvedValue([])
+      mockFindAttemptEvents.mockResolvedValue([])
       mockFindItemsByCollection.mockResolvedValue([unchangedItem, changedItem])
       mockFetchRemoteItems.mockResolvedValue([
         { ...itemFragmentMock, blockchainId: '0', contentHash: 'localHash' },
@@ -1668,7 +1674,7 @@ describe('AutoCurationService', () => {
           dbCollectionMock.id,
           CurationStatus.APPROVED
         )) as SubmittedChanges
-        mockFindEventsSince.mockResolvedValue(
+        mockFindAttemptEvents.mockResolvedValue(
           Array.from({ length: 10 }, () =>
             buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
               trigger: 'changes',
@@ -1717,7 +1723,7 @@ describe('AutoCurationService', () => {
       })
 
       it('should not refuse it at the daily limit: an appeal does not run the validator', async () => {
-        mockFindEventsSince.mockResolvedValue([
+        mockFindAttemptEvents.mockResolvedValue([
           ...Array.from({ length: MAX_VALIDATION_ATTEMPTS_PER_DAY - 1 }, () =>
             buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
               trigger: 'retry',
@@ -1783,7 +1789,7 @@ describe('AutoCurationService', () => {
     describe('and the daily limit was reached', () => {
       beforeEach(() => {
         jest.useFakeTimers().setSystemTime(new Date('2026-09-29T15:00:00.000Z'))
-        mockFindEventsSince.mockResolvedValue([
+        mockFindAttemptEvents.mockResolvedValue([
           ...Array.from({ length: MAX_VALIDATION_ATTEMPTS_PER_DAY - 1 }, () =>
             buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
               trigger: 'retry',
@@ -2065,7 +2071,7 @@ describe('AutoCurationService', () => {
                 validationId: 'lost',
               })
             )
-            mockFindEventsSince.mockResolvedValue([])
+            mockFindAttemptEvents.mockResolvedValue([])
             mockFindLatestEventByType.mockResolvedValue(staleStart)
             mockFindLatestCuration.mockResolvedValue({
               id: 'curationId',
@@ -2432,6 +2438,20 @@ describe('AutoCurationService', () => {
           }),
         })
       )
+      expect(mockSendValidation).toHaveBeenCalledTimes(1)
+    })
+
+    it("should start the validation even when the owner used today's reviews: the publication was paid for", async () => {
+      mockFindAttemptEvents.mockResolvedValue(
+        Array.from({ length: MAX_VALIDATION_ATTEMPTS_PER_DAY }, () =>
+          buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
+            trigger: 'retry',
+          })
+        )
+      )
+
+      await service.onStandardCollectionPublished(dbCollectionMock, ethAddress)
+
       expect(mockSendValidation).toHaveBeenCalledTimes(1)
     })
   })

@@ -18,6 +18,8 @@ import { ValidationFinding, VALIDATOR_REVIEWER } from './AutoCuration.types'
 const FINAL_ERROR_REASONS = [SWEEP_EXHAUSTED_REASON, TOO_LARGE_REASON]
 
 export enum CurationReaction {
+  // A custom emoji of the Decentraland workspace.
+  AWAITING_CURATOR = 'review-pls',
   ASSIGNED = 'eyes',
   APPROVED = 'white_check_mark',
   REJECTED = 'x',
@@ -43,7 +45,8 @@ export type CurationReactionState = {
 export function pickCurationReactions(
   state: CurationReactionState
 ): CurationReaction[] {
-  return [pickCuratorReaction(state), pickAutomatedReaction(state)].filter(
+  const automated = pickAutomatedReaction(state)
+  return [pickCuratorReaction(state, automated), automated].filter(
     (reaction): reaction is CurationReaction => reaction !== undefined
   )
 }
@@ -116,9 +119,10 @@ async function getThirdPartyCuration(
   }
 }
 
-function pickCuratorReaction({
-  curation,
-}: CurationReactionState): CurationReaction | undefined {
+function pickCuratorReaction(
+  { curation }: CurationReactionState,
+  automated: CurationReaction | undefined
+): CurationReaction | undefined {
   switch (curation?.status) {
     case CurationStatus.APPROVED:
       return CurationReaction.APPROVED
@@ -128,7 +132,13 @@ function pickCuratorReaction({
         ? undefined
         : CurationReaction.REJECTED
     case CurationStatus.PENDING:
-      return curation.assignee ? CurationReaction.ASSIGNED : undefined
+      if (curation.assignee) {
+        return CurationReaction.ASSIGNED
+      }
+      // While the automated review runs, the collection is not in the curators' queue yet.
+      return automated === CurationReaction.AUTOMATED_RUNNING
+        ? undefined
+        : CurationReaction.AWAITING_CURATOR
     default:
       return undefined
   }

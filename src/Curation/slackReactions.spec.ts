@@ -40,8 +40,10 @@ function verdict(
 
 describe('when picking the reactions of a review thread', () => {
   describe('and the collection waits for a curator with no automated review', () => {
-    it('should pick none', () => {
-      expect(pickCurationReactions({ curation: pending })).toEqual([])
+    it('should ask for a review', () => {
+      expect(pickCurationReactions({ curation: pending })).toEqual([
+        'review-pls',
+      ])
     })
   })
 
@@ -114,7 +116,7 @@ describe('when picking the reactions of a review thread', () => {
   })
 
   describe('and the automated review passed', () => {
-    it('should pick the green circle', () => {
+    it('should ask for a review next to the green circle', () => {
       expect(
         pickCurationReactions({
           curation: pending,
@@ -123,7 +125,7 @@ describe('when picking the reactions of a review thread', () => {
             items: [{ itemId: 'a', findings: [] }],
           }),
         })
-      ).toEqual(['large_green_circle'])
+      ).toEqual(['review-pls', 'large_green_circle'])
     })
   })
 
@@ -164,14 +166,14 @@ describe('when picking the reactions of a review thread', () => {
       }),
     ],
   ])('and the automated review ended with %s', (_, endedWith) => {
-    it('should pick the white circle', () => {
+    it('should ask for a review next to the white circle', () => {
       expect(
         pickCurationReactions({
           curation: pending,
           ...running,
           verdict: endedWith,
         })
-      ).toEqual(['white_circle'])
+      ).toEqual(['review-pls', 'white_circle'])
     })
   })
 
@@ -190,7 +192,7 @@ describe('when picking the reactions of a review thread', () => {
   })
 
   describe('and changes on an approved collection reopened it without a new run', () => {
-    it('should not show the previous review run', () => {
+    it('should ask for a review without the previous review run', () => {
       expect(
         pickCurationReactions({
           curation: pending,
@@ -198,7 +200,7 @@ describe('when picking the reactions of a review thread', () => {
           verdict: verdict(CollectionEventType.REVIEW_AUTOMATED_PASSED),
           latestApproval: { created_at: new Date('2026-12-07T11:00:00.000Z') },
         })
-      ).toEqual([])
+      ).toEqual(['review-pls'])
     })
   })
 

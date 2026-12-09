@@ -285,6 +285,7 @@ export class AutoCurationService {
         throw new ValidationInProgressError(collectionId)
       }
     }
+    // Soft for changes: checked outside the owner lock, so submissions racing on several collections can overshoot.
     const limitReached =
       items.length > 0 &&
       !!(await this.getDailyLimitRetryAt(collection.eth_address))

@@ -1,6 +1,6 @@
 ARG RUN
 
-FROM node:24.24.0-alpine3.24@sha256:ca432ab40b76bd9b0eea79d467497eae852f8f9f64c6710e1eb299a648aa9728 AS builder
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ COPY . /app
 
 RUN npm run build
 
-FROM node:24.24.0-alpine3.24@sha256:ca432ab40b76bd9b0eea79d467497eae852f8f9f64c6710e1eb299a648aa9728
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0
 
 WORKDIR /app
 

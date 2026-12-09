@@ -194,7 +194,7 @@ async function buildRootText(
 ): Promise<string> {
   const emoji = isTPCollection(collection) ? '📦' : '🎨'
   const creator = await describeAddress(collection.eth_address, 'creator')
-  return `${emoji} ${collectionLink(collection)} by ${creator}`
+  return `${emoji} Review of ${collectionLink(collection)} by ${creator}`
 }
 
 async function reply(

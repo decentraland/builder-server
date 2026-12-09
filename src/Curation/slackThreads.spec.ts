@@ -248,7 +248,9 @@ describe('when a notice follows in a collection with a thread', () => {
       expect(posted).toHaveLength(3)
       expect(posted[1]).toEqual({
         channel: channelId,
-        text: expect.stringMatching(/^🎨 <.*> by <.*\|creator#1234>$/),
+        text: expect.stringMatching(
+          /^🎨 Review of <.*> by <.*\|creator#1234>$/
+        ),
       })
       expect(posted[2]).toEqual({
         channel: channelId,
@@ -296,7 +298,7 @@ describe('when a notice follows in a collection published before threads existed
     expect(posted).toEqual([
       {
         channel: channelId,
-        text: `🎨 <https://decentraland.org/create/collections/editor?collection=${collectionId}&reviewing=true|${
+        text: `🎨 Review of <https://decentraland.org/create/collections/editor?collection=${collectionId}&reviewing=true|${
           dbCollectionMock.name
         }> by <https://decentraland.org/shop/items/creator/${dbCollectionMock.eth_address.toLowerCase()}|creator#1234>`,
       },

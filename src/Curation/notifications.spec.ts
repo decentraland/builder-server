@@ -364,19 +364,19 @@ describe('when a creator comments on a review', () => {
       new RegExp(
         `^💬 New comment on <.*> by ${escapeRegExp(
           creatorLink('0x1111...1111')
-        )}: Is the hat fine now\\?$`
+        )}:\n> Is the hat fine now\\?$`
       )
     )
   })
 
-  it('should put the message on one line and escape its markup', async () => {
+  it('should quote every line of the message and escape its markup', async () => {
     await curationNotifications.commentPosted(
       dbCollectionMock.id,
       creator,
       'First line\n<!channel> second & last'
     )
     expect(sentText()).toMatch(
-      /: First line &lt;!channel&gt; second &amp; last$/
+      /:\n> First line\n> &lt;!channel&gt; second &amp; last$/
     )
   })
 
@@ -386,7 +386,7 @@ describe('when a creator comments on a review', () => {
       creator,
       'a'.repeat(2000)
     )
-    expect(sentText()).toMatch(new RegExp(`: a{300}…$`))
+    expect(sentText()).toMatch(new RegExp(`:\n> a{300}…$`))
   })
 })
 

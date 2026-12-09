@@ -5,7 +5,6 @@ import {
   collectionLink as link,
   describeAddress,
   escapeSlackText,
-  toOneLine,
 } from './slack'
 import { postToCurationThread, ThreadPlacement } from './slackThreads'
 
@@ -109,7 +108,7 @@ export const curationNotifications = {
     })
   },
 
-  /** A creator wrote on the review timeline. The message is quoted on one line so it cannot forge channel lines. */
+  /** A creator wrote on the review timeline. Every line of the message is quoted, so none can pass as a channel line. */
   async commentPosted(
     collectionId: string,
     authorAddress: string,
@@ -117,15 +116,17 @@ export const curationNotifications = {
   ): Promise<void> {
     await postToCurationThread(collectionId, async (collection) => {
       const author = await describeAddress(authorAddress, 'creator')
-      const line = toOneLine(message)
+      const text = message.trim().replace(/\r\n?/g, '\n')
       // Cut before escaping so an entity is never split.
-      const quote =
-        line.length > MAX_QUOTED_COMMENT_LENGTH
-          ? `${line.slice(0, MAX_QUOTED_COMMENT_LENGTH)}…`
-          : line
-      return `💬 New comment on ${link(
-        collection
-      )} by ${author}: ${escapeSlackText(quote)}`
+      const cut =
+        text.length > MAX_QUOTED_COMMENT_LENGTH
+          ? `${text.slice(0, MAX_QUOTED_COMMENT_LENGTH)}…`
+          : text
+      const quote = escapeSlackText(cut)
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n')
+      return `💬 New comment on ${link(collection)} by ${author}:\n${quote}`
     })
   },
 

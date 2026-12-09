@@ -30,4 +30,6 @@ export const matchers = {
   urn: `${baseURN}:(?:${tpSuffix}|${dclSuffix})`,
 
   httpsUrl: '^https:\\/\\/',
+
+  contentHash: '^[a-zA-Z0-9]{1,128}$',
 }

@@ -14,6 +14,7 @@ import {
 import { isTPCollection } from '../utils/urn'
 import { MAX_FORUM_ITEMS } from '../Item/utils'
 import { Item } from '../Item'
+import { ItemCuration } from '../Curation/ItemCuration'
 import { Bridge } from '../ethereum/api/Bridge'
 import { peerAPI } from '../ethereum/api/peer'
 import { OwnableModel } from '../Ownable'
@@ -67,23 +68,22 @@ export class ForumRouter extends Router {
       )
     }
     const isTP = isTPCollection(collection)
-
-    if (!isTP) {
-      const isPublished =
-        !!collection.contract_address &&
+    const isPublished = isTP
+      ? await ItemCuration.existsByCollectionId(collection.id)
+      : !!collection.contract_address &&
         (await this.collectionService.isDCLPublished(
           collection.contract_address
         ))
-      if (!isPublished) {
-        this.logger.error(
-          `Error trying to create the forum post for ${collectionId}, collection is not published`
-        )
-        throw new HTTPError(
-          'The collection is not published',
-          { id: collectionId },
-          STATUS_CODES.conflict
-        )
-      }
+
+    if (!isPublished) {
+      this.logger.error(
+        `Error trying to create the forum post for ${collectionId}, collection is not published`
+      )
+      throw new HTTPError(
+        'The collection is not published',
+        { id: collectionId },
+        STATUS_CODES.conflict
+      )
     }
 
     if (collection.forum_link) {
@@ -96,9 +96,16 @@ export class ForumRouter extends Router {
     }
 
     try {
-      const items = (await Item.findOrderedByCollectionId(collectionId))
-        .slice(0, MAX_FORUM_ITEMS)
-        .map((item) => Bridge.toFullItem(item, collection))
+      const dbItems = isTP
+        ? await Item.findByCollectionId(collectionId, {
+            onlyPublished: true,
+            limit: MAX_FORUM_ITEMS,
+          })
+        : (await Item.findOrderedByCollectionId(collectionId)).slice(
+            0,
+            MAX_FORUM_ITEMS
+          )
+      const items = dbItems.map((item) => Bridge.toFullItem(item, collection))
 
       if (isTP) {
         return await this.service.upsertThirdPartyCollectionForumPost(

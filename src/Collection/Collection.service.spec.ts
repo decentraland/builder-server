@@ -24,6 +24,8 @@ jest.mock('../ThirdParty/ThirdParty.service')
 jest.mock('../Curation/ItemCuration/ItemCuration.model')
 jest.mock('../Committee')
 
+const mockIsCommitteeMember = isCommitteeMember as jest.Mock
+
 describe('Collection service', () => {
   let service: CollectionService
 
@@ -84,20 +86,48 @@ describe('Collection service', () => {
     })
 
     describe('and the collection is a standard collection', () => {
-      describe('and the address is the owner', () => {
+      describe('and the address is the stored owner', () => {
         beforeEach(() => {
-          ;(Collection.findOne as jest.Mock).mockResolvedValueOnce(
-            dbCollectionMock
-          )
+          jest
+            .spyOn(Collection, 'findOne')
+            .mockResolvedValueOnce(dbCollectionMock)
+          mockIsCommitteeMember.mockResolvedValueOnce(false)
         })
 
-        it('should return true', async () => {
-          expect(
-            await service.canSyncPublication(
-              dbCollectionMock.id,
-              dbCollectionMock.eth_address
-            )
-          ).toBe(true)
+        describe('and the subgraph does not know the collection yet', () => {
+          beforeEach(() => {
+            jest
+              .spyOn(collectionAPI, 'fetchCollection')
+              .mockResolvedValueOnce(null)
+          })
+
+          it('should return true', async () => {
+            expect(
+              await service.canSyncPublication(
+                dbCollectionMock.id,
+                dbCollectionMock.eth_address
+              )
+            ).toBe(true)
+          })
+        })
+
+        describe('and the collection was transferred on-chain to another address', () => {
+          beforeEach(() => {
+            jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce({
+              ...collectionFragmentMock,
+              creator: otherAddress,
+              managers: [],
+            })
+          })
+
+          it('should return false', async () => {
+            expect(
+              await service.canSyncPublication(
+                dbCollectionMock.id,
+                dbCollectionMock.eth_address
+              )
+            ).toBe(false)
+          })
         })
       })
 
@@ -151,6 +181,28 @@ describe('Collection service', () => {
           expect(
             await service.canSyncPublication(dbCollectionMock.id, otherAddress)
           ).toBe(true)
+        })
+      })
+
+      describe('and the address is the on-chain owner written in a different letter case', () => {
+        beforeEach(() => {
+          jest
+            .spyOn(Collection, 'findOne')
+            .mockResolvedValueOnce(dbCollectionMock)
+          mockIsCommitteeMember.mockResolvedValueOnce(false)
+          jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce({
+            ...collectionFragmentMock,
+            creator: '0x00000000000000000000000000000000000000Cc',
+          })
+        })
+
+        it('should return true', () => {
+          return expect(
+            service.canSyncPublication(
+              dbCollectionMock.id,
+              '0x00000000000000000000000000000000000000cc'
+            )
+          ).resolves.toBe(true)
         })
       })
 
@@ -212,6 +264,68 @@ describe('Collection service', () => {
               otherAddress
             )
           ).toBe(true)
+        })
+      })
+    })
+  })
+
+  describe('when checking if an address can sync the owner of a collection', () => {
+    const otherAddress = '0x1111111111111111111111111111111111111111'
+
+    afterEach(() => {
+      mockIsCommitteeMember.mockReset()
+    })
+
+    describe('and the collection does not exist', () => {
+      beforeEach(() => {
+        jest.spyOn(Collection, 'findOne').mockResolvedValue(undefined)
+      })
+
+      it('should return false', async () => {
+        expect(
+          await service.canSyncOwner(dbCollectionMock.id, wallet.address)
+        ).toBe(false)
+      })
+    })
+
+    describe('and the collection was transferred on-chain to another address', () => {
+      beforeEach(() => {
+        jest.spyOn(Collection, 'findOne').mockResolvedValue(dbCollectionMock)
+        mockIsCommitteeMember.mockResolvedValue(false)
+        jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValue({
+          ...collectionFragmentMock,
+          creator: otherAddress,
+          managers: [],
+        })
+      })
+
+      describe('and the address is the stored owner', () => {
+        it('should return true', async () => {
+          expect(
+            await service.canSyncOwner(
+              dbCollectionMock.id,
+              dbCollectionMock.eth_address
+            )
+          ).toBe(true)
+        })
+      })
+
+      describe('and the address is the new on-chain owner', () => {
+        it('should return true', async () => {
+          expect(
+            await service.canSyncOwner(dbCollectionMock.id, otherAddress)
+          ).toBe(true)
+        })
+      })
+
+      describe('and the address has no relationship to the collection', () => {
+        it('should return false', async () => {
+          expect(
+            await service.canSyncOwner(
+              dbCollectionMock.id,
+              '0x2222222222222222222222222222222222222222'
+            )
+          ).toBe(false)
         })
       })
     })
@@ -383,6 +497,22 @@ describe('Collection service', () => {
           )
         ).resolves.toBe(false)
       })
+
+      describe('and storing the new owner fails', () => {
+        beforeEach(() => {
+          jest.spyOn(Item, 'update').mockRejectedValueOnce(new Error('timeout'))
+          jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        })
+
+        it('should refuse the previous owner', () => {
+          return expect(
+            service.isOwnedOrManagedBy(
+              dbCollectionMock.id,
+              dbCollectionMock.eth_address
+            )
+          ).resolves.toBe(false)
+        })
+      })
     })
 
     describe('and the subgraph cannot be reached', () => {
@@ -548,6 +678,34 @@ describe('Collection service', () => {
             is_programmatic: false,
           })
         })
+      })
+    })
+
+    describe('and the collection is a standard collection transferred on-chain', () => {
+      let newOwner: string
+
+      beforeEach(() => {
+        newOwner = '0x00000000000000000000000000000000000000aa'
+        collection = { ...dbCollectionMock }
+        jest
+          .spyOn(Collection, 'findByIds')
+          .mockResolvedValueOnce([{ ...collection, item_count: 0 }])
+        jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce({
+          ...collectionFragmentMock,
+          creator: newOwner,
+        })
+      })
+
+      it('should return the collection owned by the on-chain creator', () => {
+        return expect(service.getCollection(collection.id)).resolves.toEqual(
+          expect.objectContaining({ eth_address: newOwner })
+        )
+      })
+
+      it('should not store the on-chain creator on the collection nor on its items', async () => {
+        await service.getCollection(collection.id)
+        expect(Item.update).not.toHaveBeenCalled()
+        expect(Collection.update).not.toHaveBeenCalled()
       })
     })
   })

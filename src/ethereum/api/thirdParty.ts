@@ -41,6 +41,15 @@ const getThirdPartiesByManagerQuery = () => gql`
   ${thirdPartyFragment()}
 `
 
+const getThirdPartiesByIdsQuery = () => gql`
+  query getThirdPartiesByIds(${PAGINATION_VARIABLES}, $ids: [String!]) {
+    thirdParties(${PAGINATION_ARGUMENTS}, where: { id_in: $ids }) {
+      ...thirdPartyFragment
+    }
+  }
+  ${thirdPartyFragment()}
+`
+
 const getThirdPartyMaxItems = () => gql`
   query getThirdPartyAvailableSlots($thirdPartyId: String!) {
     thirdParties(where: { id: $thirdPartyId }) {
@@ -97,6 +106,15 @@ export class ThirdPartyAPI extends BaseGraphAPI {
     return this.paginate(['thirdParties'], {
       query: getThirdPartiesByManagerQuery(),
       variables: { managers: manager ? [manager.toLowerCase()] : [] },
+    })
+  }
+
+  fetchThirdPartiesByIds = async (
+    ids: string[]
+  ): Promise<ThirdPartyFragment[]> => {
+    return this.paginate(['thirdParties'], {
+      query: getThirdPartiesByIdsQuery(),
+      variables: { ids },
     })
   }
 

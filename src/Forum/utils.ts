@@ -1,10 +1,12 @@
 import { env } from 'decentraland-commons'
 import { CollectionAttributes } from '../Collection'
 import { FullItem } from '../Item'
+import { matchers } from '../common/matchers'
 import { ForumPost } from './Forum.types'
 
 const BUILDER_SERVER_URL = env.get('BUILDER_SERVER_URL', '')
 const API_VERSION = env.get('API_VERSION', 'v1')
+const CONTENT_HASH = new RegExp(matchers.contentHash)
 const MARKDOWN_CONTROL_CHARACTERS = /[\\`*_{}[\]()<>#+\-.!|~&]/g
 const MENTION_AND_LINK_TRIGGERS = /[@#:]/g
 const ZERO_WIDTH_SPACE = '​'
@@ -101,10 +103,14 @@ function toRawItem(item: FullItem, editorUrl: string) {
   if (item.data.category) {
     sections.push(`- Category: ${item.data.category}`)
   }
+  const lines = [sections.join('\n')]
+  const thumbnailURL = getThumbnailURL(item)
+  if (thumbnailURL) {
+    lines.push(`![](${thumbnailURL})`)
+  }
+  lines.push(`[Link to editor](${editorUrl})`)
   return `**${sanitizeForumText(item.name)}**
-      ${sections.join('\n')}
-      ![](${getThumbnailURL(item)})
-      [Link to editor](${editorUrl})`
+      ${lines.join('\n      ')}`
 }
 
 export function getLegacyItemEditorUrl(params: {
@@ -138,10 +144,13 @@ function getBaseUrl(key: string): string {
   return env.get(key, '').replace(/\/+$/, '')
 }
 
-function getThumbnailURL(item: FullItem) {
-  return getContentsStorageUrl(item.contents[item.thumbnail])
+function getThumbnailURL(item: FullItem): string | undefined {
+  const hash: unknown = item.contents[item.thumbnail]
+  return typeof hash === 'string' && CONTENT_HASH.test(hash)
+    ? getContentsStorageUrl(hash)
+    : undefined
 }
 
-function getContentsStorageUrl(hash: string = '') {
+function getContentsStorageUrl(hash: string) {
   return `${BUILDER_SERVER_URL}/${API_VERSION}/storage/contents/${hash}`
 }

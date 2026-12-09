@@ -43,7 +43,7 @@ const baseItemSchema = Object.freeze({
     updated_at: { type: 'string' },
     contents: {
       type: 'object',
-      additionalProperties: true,
+      additionalProperties: { type: 'string', pattern: matchers.contentHash },
     },
     utility: { type: ['string', 'null'], maxLength: 64, pattern: '^[^:]*$' },
     content_hash: { type: ['string', 'null'] },

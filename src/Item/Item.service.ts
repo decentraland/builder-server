@@ -18,6 +18,7 @@ import {
   decodeThirdPartyItemURN,
   getDecentralandItemURN,
   isTPCollection,
+  isTPItemURN,
 } from '../utils/urn'
 import { ThirdPartyService } from '../ThirdParty/ThirdParty.service'
 import { calculateItemContentHash } from './hashes'
@@ -204,7 +205,20 @@ export class ItemService {
       throw new NonExistentItemError(id)
     }
 
-    return isTPItem(dbItem) ? this.getTPItem(dbItem) : this.getDCLItem(dbItem)
+    if (isTPItem(dbItem)) {
+      return this.getTPItem(dbItem)
+    }
+    const { item, collection } = await this.getDCLItem(dbItem)
+    if (collection || !dbItem.collection_id) {
+      return { item, collection }
+    }
+    const itemCollection = await this.collectionService.getCollection(
+      dbItem.collection_id
+    )
+    return {
+      item,
+      collection: itemCollection.is_published ? itemCollection : undefined,
+    }
   }
 
   public async getCollectionItems(
@@ -397,9 +411,10 @@ export class ItemService {
         dbItem.urn_suffix!
       )
 
-      const lastItemCuration = await ItemCuration.findLastByCollectionId(
-        collection.id
-      )
+      const [lastItemCuration, [itemCuration]] = await Promise.all([
+        ItemCuration.findLastByCollectionId(collection.id),
+        ItemCuration.findByCollectionAndItemIds(collection.id, [dbItem.id]),
+      ])
       collection = lastItemCuration
         ? Bridge.mergeTPCollection(collection, lastItemCuration)
         : collection
@@ -411,7 +426,7 @@ export class ItemService {
         dbItem,
         collection as ThirdPartyCollectionAttributes,
         catalystItems[0],
-        lastItemCuration
+        itemCuration
       )
     }
 
@@ -561,6 +576,10 @@ export class ItemService {
     itemCollection: CollectionAttributes | undefined,
     eth_address: string
   ): Promise<FullItem> {
+    if (item.urn && isTPItemURN(item.urn)) {
+      throw new InvalidItemURNError()
+    }
+
     const isMovingItemBetweenCollections =
       dbItem && this.isMovingItemFromACollectionToAnother(item, dbItem)
 
@@ -696,7 +715,10 @@ export class ItemService {
     const attributes = sanitizeItemContents(
       toDBItem({
         ...item,
-        eth_address: dbItem?.eth_address ?? eth_address,
+        eth_address:
+          dbItem && dbCollection && isDbItemCollectionPublished
+            ? dbCollection.eth_address.toLowerCase()
+            : dbItem?.eth_address ?? eth_address,
       })
     )
 
@@ -758,7 +780,7 @@ export class ItemService {
       throw new ItemCantBeMovedFromCollectionError(item.id)
     }
 
-    if (item.urn === null) {
+    if (!item.urn || !isTPItemURN(item.urn)) {
       throw new InvalidItemURNError()
     }
 
@@ -879,22 +901,26 @@ export class ItemService {
     }
   }
 
-  /* This method updates the video field for smart wearables
-   * that has an updated video content
+  /**
+   * Updates the video of the smart wearables of a collection whose video content changed.
+   * @param collectionId - The id of the collection the items belong to.
    */
   public async updateDCLItemsContent(collectionId: string) {
-    const dbItemsWithCount = await Item.findByCollectionId(collectionId)
-    const dbItems = dbItemsWithCount.map((dbItemWithCount) =>
-      omit<ItemAttributes>(dbItemWithCount, ['total_count'])
-    )
+    const dbItems = await Item.findByCollectionId(collectionId)
 
-    dbItems.forEach(async (dbItem) => {
-      if (isSmartWearable(dbItem)) {
-        if (dbItem.video !== dbItem.contents[VIDEO_PATH]) {
-          dbItem.video = dbItem.contents[VIDEO_PATH]
-          await Item.upsert(dbItem)
-        }
-      }
-    })
+    await Promise.all(
+      dbItems
+        .filter(
+          (dbItem) =>
+            isSmartWearable(dbItem) &&
+            (dbItem.video ?? null) !== (dbItem.contents[VIDEO_PATH] ?? null)
+        )
+        .map((dbItem) =>
+          Item.update(
+            { video: dbItem.contents[VIDEO_PATH] ?? null },
+            { id: dbItem.id }
+          )
+        )
+    )
   }
 }

@@ -20,6 +20,7 @@ import {
   ThirdPartyCollectionAttributes,
 } from '../Collection'
 import { Item, ItemAttributes, ThirdPartyItemAttributes } from '../Item'
+import { ItemCuration } from '../Curation/ItemCuration'
 import { Bridge } from '../ethereum/api/Bridge'
 import { peerAPI } from '../ethereum/api/peer'
 import { MAX_FORUM_ITEMS } from '../Item/utils'
@@ -68,7 +69,7 @@ describe('Forum router', () => {
 
   describe('when posting a new forum post', () => {
     describe('and the collection is a TP collection', () => {
-      let items: ThirdPartyItemAttributes[]
+      let items: (ThirdPartyItemAttributes & { total_count: number })[]
 
       beforeEach(async () => {
         url = `/collections/${dbTPCollection.id}/post`
@@ -82,12 +83,50 @@ describe('Forum router', () => {
         ;(Collection.findByIds as jest.Mock).mockResolvedValueOnce([
           dbTPCollection,
         ])
-        items = [
-          { ...dbTPItemMock, id: uuid(), local_content_hash: 'hash1' },
-          { ...dbTPItemMock, id: uuid(), local_content_hash: 'hash2' },
-          { ...dbTPItemMock, id: uuid(), local_content_hash: 'hash3' },
-        ]
-        ;(Item.findOrderedByCollectionId as jest.Mock).mockResolvedValue(items)
+        items = ['hash1', 'hash2', 'hash3'].map((local_content_hash) => ({
+          ...dbTPItemMock,
+          id: uuid(),
+          local_content_hash,
+          total_count: 3,
+        }))
+        jest.spyOn(Item, 'findByCollectionId').mockResolvedValue(items)
+        jest.spyOn(ItemCuration, 'existsByCollectionId').mockResolvedValue(true)
+      })
+
+      describe('and the collection has no published items', () => {
+        beforeEach(() => {
+          jest
+            .spyOn(Collection, 'findOne')
+            .mockResolvedValueOnce(dbTPCollection)
+          jest
+            .spyOn(ItemCuration, 'existsByCollectionId')
+            .mockResolvedValue(false)
+        })
+
+        it('should respond with a 409 signaling that the collection is not published', () => {
+          return server
+            .post(buildURL(url))
+            .set(authHeaders)
+            .send({})
+            .expect(409)
+            .then((response) => {
+              expect(response.body).toEqual({
+                ok: false,
+                error: 'The collection is not published',
+                data: { id: dbTPCollection.id },
+              })
+            })
+        })
+
+        it('should not post to the forum', () => {
+          return server
+            .post(buildURL(url))
+            .set(authHeaders)
+            .send({})
+            .then(() => {
+              expect(createPost).not.toHaveBeenCalled()
+            })
+        })
       })
 
       describe('and the forum post is being created for the first time', () => {
@@ -141,6 +180,48 @@ describe('Forum router', () => {
             .then((response: any) => {
               expect(response.body).toEqual({ data: forumLink, ok: true })
             })
+        })
+
+        describe('and the collection has a draft item created before a submitted one', () => {
+          let draftItem: ThirdPartyItemAttributes
+
+          beforeEach(() => {
+            draftItem = { ...dbTPItemMock, id: uuid(), name: 'A draft item' }
+            jest
+              .spyOn(Item, 'findOrderedByCollectionId')
+              .mockResolvedValue([draftItem, ...items])
+            jest.spyOn(Item, 'findByCollectionId').mockResolvedValue([items[0]])
+          })
+
+          it('should ask only for the published items of the collection', () => {
+            return server
+              .post(buildURL(url))
+              .set(authHeaders)
+              .send({})
+              .then(() => {
+                expect(Item.findByCollectionId).toHaveBeenCalledWith(
+                  dbTPCollection.id,
+                  {
+                    onlyPublished: true,
+                    limit: MAX_FORUM_ITEMS,
+                  }
+                )
+              })
+          })
+
+          it('should create the forum post with the submitted item and without the draft', () => {
+            return server
+              .post(buildURL(url))
+              .set(authHeaders)
+              .send({})
+              .then(() => {
+                expect(createPost).toHaveBeenCalledWith(
+                  buildThirdPartyCollectionForumPost(dbTPCollection, [
+                    Bridge.toFullItem(items[0], dbTPCollection),
+                  ])
+                )
+              })
+          })
         })
       })
 

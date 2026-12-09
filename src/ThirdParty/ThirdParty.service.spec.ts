@@ -452,6 +452,11 @@ describe('when getting all third parties of a manager', () => {
   beforeEach(() => {
     address = '0x01'
     VirtualThirdPartyMock.findByIds.mockResolvedValue(new Map())
+    thirdPartyAPIMock.fetchThirdPartiesByIds.mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    jest.clearAllMocks()
   })
 
   describe('and there are no third parties', () => {
@@ -464,6 +469,53 @@ describe('when getting all third parties of a manager', () => {
       return expect(
         ThirdPartyService.getThirdParties(address)
       ).resolves.toEqual([])
+    })
+
+    it('should not ask the graph for indexed records', async () => {
+      await ThirdPartyService.getThirdParties(address)
+      expect(thirdPartyAPIMock.fetchThirdPartiesByIds).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('and there are several virtual third parties that the graph does not return for the manager', () => {
+    let anotherVirtualThirdParty: VirtualThirdPartyAttributes
+
+    beforeEach(() => {
+      anotherVirtualThirdParty = { ...virtualThirdParty, id: 'anotherId' }
+      VirtualThirdPartyMock.findByManager.mockResolvedValue([
+        virtualThirdParty,
+        anotherVirtualThirdParty,
+      ])
+      thirdPartyAPIMock.fetchThirdPartiesByManager.mockResolvedValue([])
+    })
+
+    it('should ask the graph for all their indexed records in a single query', async () => {
+      await ThirdPartyService.getThirdParties(address)
+      expect(thirdPartyAPIMock.fetchThirdPartiesByIds.mock.calls).toEqual([
+        [[virtualThirdParty.id, anotherVirtualThirdParty.id]],
+      ])
+    })
+
+    describe('and only one of the indexed records is approved', () => {
+      beforeEach(() => {
+        thirdPartyAPIMock.fetchThirdPartiesByIds.mockResolvedValue([
+          { ...thirdPartyFragment, isApproved: true, managers: [] },
+          {
+            ...thirdPartyFragment,
+            id: anotherVirtualThirdParty.id,
+            isApproved: false,
+            managers: [],
+          },
+        ])
+      })
+
+      it('should return only the virtual third party whose indexed record is not approved', () => {
+        return expect(
+          ThirdPartyService.getThirdParties(address)
+        ).resolves.toEqual([
+          convertVirtualThirdPartyToThirdParty(anotherVirtualThirdParty),
+        ])
+      })
     })
   })
 
@@ -514,6 +566,43 @@ describe('when getting all third parties of a manager', () => {
       return expect(
         ThirdPartyService.getThirdParties(address)
       ).resolves.toEqual([])
+    })
+  })
+
+  describe('and a virtual record still lists a manager that the indexed record no longer lists', () => {
+    beforeEach(() => {
+      VirtualThirdPartyMock.findByManager.mockResolvedValue([virtualThirdParty])
+      thirdPartyAPIMock.fetchThirdPartiesByManager.mockResolvedValue([])
+    })
+
+    describe('and the indexed record is approved', () => {
+      beforeEach(() => {
+        thirdPartyAPIMock.fetchThirdPartiesByIds.mockResolvedValue([
+          { ...thirdPartyFragment, isApproved: true, managers: [] },
+        ])
+      })
+
+      it('should exclude the third party from the result', () => {
+        return expect(
+          ThirdPartyService.getThirdParties(address)
+        ).resolves.toEqual([])
+      })
+    })
+
+    describe('and the indexed record is not yet approved', () => {
+      beforeEach(() => {
+        thirdPartyAPIMock.fetchThirdPartiesByIds.mockResolvedValue([
+          { ...thirdPartyFragment, isApproved: false, managers: [] },
+        ])
+      })
+
+      it('should return the virtual third party', () => {
+        return expect(
+          ThirdPartyService.getThirdParties(address)
+        ).resolves.toEqual([
+          convertVirtualThirdPartyToThirdParty(virtualThirdParty),
+        ])
+      })
     })
   })
 

@@ -3,6 +3,7 @@ import { CollectionAttributes, Collection } from '../Collection'
 import { isCommitteeMember } from '../Committee'
 import { getMergedCollection } from '../Collection/utils'
 import { Ownable } from '../Ownable'
+import { ThirdPartyService } from '../ThirdParty/ThirdParty.service'
 import { CollectionCuration } from './CollectionCuration'
 import { ItemCuration } from './ItemCuration'
 
@@ -32,12 +33,12 @@ describe('when getting the access to an element', () => {
       collection = { id: 'aCollectionId' } as CollectionAttributes
       publishedCollection = {
         ...collection,
+        eth_address: 'another address',
         is_published: true,
-        managers: ['address'],
+        managers: [],
       } as CollectionAttributes
 
       mockIsCommitteeMember.mockResolvedValue(false)
-      isOwnedBySpy.mockResolvedValue(false)
     })
 
     afterEach(() => {
@@ -58,9 +59,9 @@ describe('when getting the access to an element', () => {
 
     describe('when the collection belongs to the address', () => {
       beforeEach(() => {
+        publishedCollection = { ...publishedCollection, eth_address: 'address' }
         mockFindOneCollection.mockResolvedValueOnce(collection)
         mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
-        isOwnedBySpy.mockResolvedValueOnce(true)
       })
 
       it('should resolve to true', () => {
@@ -70,7 +71,7 @@ describe('when getting the access to an element', () => {
 
     describe('when the address is a manager of the collection', () => {
       beforeEach(() => {
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
+        publishedCollection = { ...publishedCollection, managers: ['address'] }
         mockFindOneCollection.mockResolvedValueOnce(collection)
         mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
       })
@@ -86,7 +87,18 @@ describe('when getting the access to an element', () => {
           ...publishedCollection,
           managers: ['another address'],
         }
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
+        mockFindOneCollection.mockResolvedValueOnce(collection)
+        mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
+      })
+
+      it('should resolve to false', () => {
+        return testHasAccessToCollectionToBe(false)
+      })
+    })
+
+    describe('when the collection was transferred on chain while the database still stores the address as its owner', () => {
+      beforeEach(() => {
+        isOwnedBySpy.mockResolvedValue(true)
         mockFindOneCollection.mockResolvedValueOnce(collection)
         mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
       })
@@ -107,17 +119,15 @@ describe('when getting the access to an element', () => {
 
     beforeEach(() => {
       service = new CurationService(ItemCuration)
-      collection = {
-        id: 'some-id',
-        managers: ['address'],
-      } as CollectionAttributes
+      collection = { id: 'some-id' } as CollectionAttributes
       publishedCollection = {
         ...collection,
+        eth_address: 'another address',
         is_published: true,
+        managers: [],
       } as CollectionAttributes
 
       mockIsCommitteeMember.mockResolvedValue(false)
-      isOwnedBySpy.mockResolvedValue(false)
     })
 
     afterEach(() => {
@@ -136,12 +146,11 @@ describe('when getting the access to an element', () => {
       })
     })
 
-    describe('when the item belongs to the address', () => {
+    describe('when the collection of the item belongs to the address', () => {
       beforeEach(() => {
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
+        publishedCollection = { ...publishedCollection, eth_address: 'address' }
         mockFindCollectionByItemId.mockResolvedValueOnce(collection)
         mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
-        isOwnedBySpy.mockResolvedValueOnce(true)
       })
 
       it('should resolve to true', () => {
@@ -151,7 +160,7 @@ describe('when getting the access to an element', () => {
 
     describe('when the address is a manager of the collection', () => {
       beforeEach(() => {
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
+        publishedCollection = { ...publishedCollection, managers: ['address'] }
         mockFindCollectionByItemId.mockResolvedValueOnce(collection)
         mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
       })
@@ -167,13 +176,61 @@ describe('when getting the access to an element', () => {
           ...publishedCollection,
           managers: ['another address'],
         }
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
         mockFindCollectionByItemId.mockResolvedValueOnce(collection)
         mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
       })
 
       it('should resolve to false', () => {
         return testHasAccessToItemToBe(false)
+      })
+    })
+
+    describe('when the collection was transferred on chain while the database still stores the address as the item owner', () => {
+      beforeEach(() => {
+        isOwnedBySpy.mockResolvedValue(true)
+        mockFindCollectionByItemId.mockResolvedValueOnce(collection)
+        mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
+      })
+
+      it('should resolve to false', () => {
+        return testHasAccessToItemToBe(false)
+      })
+    })
+
+    describe('when the item belongs to a third party collection', () => {
+      beforeEach(() => {
+        publishedCollection = {
+          ...publishedCollection,
+          eth_address: '',
+          third_party_id:
+            'urn:decentraland:amoy:collections-thirdparty:a-third-party',
+          urn_suffix: 'a-collection',
+        }
+        mockFindCollectionByItemId.mockResolvedValueOnce(collection)
+        mockGetMergedCollection.mockResolvedValueOnce(publishedCollection)
+      })
+
+      describe('and the address is a manager of the third party', () => {
+        beforeEach(() => {
+          jest.spyOn(ThirdPartyService, 'isManager').mockResolvedValueOnce(true)
+        })
+
+        it('should resolve to true', () => {
+          return testHasAccessToItemToBe(true)
+        })
+      })
+
+      describe('and the address was removed from the third party managers while the database still stores it as the item owner', () => {
+        beforeEach(() => {
+          isOwnedBySpy.mockResolvedValue(true)
+          jest
+            .spyOn(ThirdPartyService, 'isManager')
+            .mockResolvedValueOnce(false)
+        })
+
+        it('should resolve to false', () => {
+          return testHasAccessToItemToBe(false)
+        })
       })
     })
   })

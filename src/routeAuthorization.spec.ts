@@ -14,6 +14,7 @@ import { join } from 'path'
 const AUTH_MIDDLEWARE = [
   'withCollectionAuthorization',
   'withPublishAuthorization',
+  'withOwnerSyncAuthorization',
   'withItemAuthorization',
   'withProjectAuthorization',
   'withDeploymentAuthorization',

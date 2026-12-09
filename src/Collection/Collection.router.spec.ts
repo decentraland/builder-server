@@ -1786,6 +1786,43 @@ describe('Collection router', () => {
       })
     })
 
+    describe('and the on-chain creator of a listed collection is not the stored owner', () => {
+      beforeEach(() => {
+        dbCollection.eth_address = '0x00000000000000000000000000000000000000bb'
+        jest
+          .spyOn(Collection, 'findAll')
+          .mockResolvedValueOnce([
+            { ...dbCollection, item_count: 0, collection_count: 1 },
+          ])
+        jest.spyOn(Collection, 'findByThirdPartyIds').mockResolvedValueOnce([])
+        jest
+          .spyOn(ThirdPartyService, 'getThirdParties')
+          .mockResolvedValueOnce([])
+        jest
+          .spyOn(collectionAPI, 'fetchCollectionsByAuthorizedUser')
+          .mockReset()
+          .mockResolvedValueOnce([
+            {
+              ...collectionFragmentMock,
+              id: dbCollection.contract_address!,
+              creator: wallet.address,
+            },
+          ])
+      })
+
+      it('should respond with the on-chain creator as the owner without storing it', () => {
+        return server
+          .get(buildURL(url))
+          .set(createAuthHeaders('get', url))
+          .expect(200)
+          .then((response: any) => {
+            expect(response.body.data[0].eth_address).toEqual(wallet.address)
+            expect(Collection.update).not.toHaveBeenCalled()
+            expect(Item.update).not.toHaveBeenCalled()
+          })
+      })
+    })
+
     describe('and not sending any pagination params ', () => {
       beforeEach(() => {
         ;(Collection.findAll as jest.Mock).mockReturnValueOnce([
@@ -3519,7 +3556,7 @@ describe('Collection router', () => {
             dbItemMock,
             anotherDBItem,
           ])
-          ;(collectionAPI.fetchCollection as jest.Mock).mockResolvedValueOnce(
+          ;(collectionAPI.fetchCollection as jest.Mock).mockResolvedValue(
             collectionFragmentMock
           )
         })

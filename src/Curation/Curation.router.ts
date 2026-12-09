@@ -151,9 +151,16 @@ export class CurationRouter extends Router {
       ethAddress
     )
 
-    const contractAddresses = remoteCollections.map(
-      (collection) => collection.id
-    )
+    const address = ethAddress.toLowerCase()
+    const contractAddresses = remoteCollections
+      .filter(
+        (collection) =>
+          collection.creator.toLowerCase() === address ||
+          collection.managers.some(
+            (manager) => manager.toLowerCase() === address
+          )
+      )
+      .map((collection) => collection.id)
 
     const [dbCollections, dbTPCollections] = await Promise.all([
       Collection.findByContractAddresses(contractAddresses),

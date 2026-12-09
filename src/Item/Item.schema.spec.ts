@@ -75,6 +75,49 @@ describe('when validating an item against the item schema', () => {
     )
   })
 
+  describe('and a contents value is a CIDv1 hash', () => {
+    it('should accept it', () => {
+      expect(
+        validate({
+          ...item,
+          contents: {
+            ...item.contents,
+            'thumbnail.png':
+              'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku',
+          },
+        })
+      ).toBe(true)
+    })
+  })
+
+  describe('and a contents value is not a content hash', () => {
+    it('should reject it', () => {
+      expect(
+        validate({
+          ...item,
+          contents: {
+            ...item.contents,
+            'thumbnail.png': 'x)\n\n[x](https://example.com)',
+          },
+        })
+      ).toBe(false)
+    })
+  })
+
+  describe('and a contents value is longer than a content hash', () => {
+    it('should reject it', () => {
+      expect(
+        validate({
+          ...item,
+          contents: {
+            ...item.contents,
+            'thumbnail.png': 'a'.repeat(129),
+          },
+        })
+      ).toBe(false)
+    })
+  })
+
   describe('and the beneficiary is an eth address', () => {
     it('should accept it', () => {
       expect(validate({ ...item, beneficiary: constants.AddressZero })).toBe(

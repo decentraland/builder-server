@@ -40,74 +40,115 @@ describe('when getting the public access for a collection', () => {
 
 describe('when getting access for a collection', () => {
   let collection: CollectionAttributes
+  let anotherAddress: string
 
   beforeEach(() => {
-    collection = { ...dbCollectionMock }
+    anotherAddress = '0x1111111111111111111111111111111111111111'
+    mockIsCommitteeMember.mockResolvedValue(false)
   })
 
   afterEach(() => {
     jest.resetAllMocks()
   })
 
-  describe('when the user does not have access', () => {
-    beforeEach(() => {
-      isOwnedBySpy.mockResolvedValueOnce(false)
-      mockIsCommitteeMember.mockResolvedValueOnce(false)
-    })
-
-    it('should return false', async () => {
-      expect(await hasAccess(wallet.address, collection)).toBe(false)
-    })
-  })
-
-  describe('when the user owns the collection', () => {
-    beforeEach(() => {
-      isOwnedBySpy.mockResolvedValueOnce(true)
-      mockIsCommitteeMember.mockResolvedValueOnce(false)
-    })
-
-    it('should return true', async () => {
-      expect(await hasAccess(wallet.address, collection)).toBe(true)
-    })
-  })
-
-  describe('when the user is part of the committee', () => {
-    beforeEach(() => {
-      isOwnedBySpy.mockResolvedValueOnce(true)
-      mockIsCommitteeMember.mockResolvedValueOnce(false)
-    })
-
-    it('should return true', async () => {
-      expect(await hasAccess(wallet.address, collection)).toBe(true)
-    })
-  })
-
   describe('when the collection is standard', () => {
-    describe("when the user does not have access and it's not the manager of the collection", () => {
-      beforeEach(() => {
-        isOwnedBySpy.mockResolvedValueOnce(false)
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
-        collection = { ...collection, managers: [] }
-      })
+    beforeEach(() => {
+      collection = {
+        ...dbCollectionMock,
+        eth_address: anotherAddress,
+        managers: [],
+      }
+    })
 
+    describe('and the user has no relationship to the collection', () => {
       it('should return false', async () => {
         expect(await hasAccess(wallet.address, collection)).toBe(false)
       })
     })
 
-    describe("when the user does not have access but it's the manager of the collection", () => {
+    describe('and the user is part of the committee', () => {
       beforeEach(() => {
-        isOwnedBySpy.mockResolvedValueOnce(false)
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
+        mockIsCommitteeMember.mockResolvedValue(true)
+      })
+
+      it('should return true', async () => {
+        expect(await hasAccess(wallet.address, collection)).toBe(true)
+      })
+    })
+
+    describe('and the user is the owner of the collection', () => {
+      beforeEach(() => {
+        collection = { ...collection, eth_address: wallet.address }
+      })
+
+      it('should return true', async () => {
+        expect(await hasAccess(wallet.address, collection)).toBe(true)
+      })
+    })
+
+    describe('and the owner of the collection is a checksummed address', () => {
+      beforeEach(() => {
         collection = {
           ...collection,
-          managers: [wallet.address],
-          is_published: true,
+          eth_address: '0x1563915e194D8CfBA1943570603F7606A3115508',
         }
       })
 
       it('should return true', async () => {
         expect(await hasAccess(wallet.address, collection)).toBe(true)
+      })
+    })
+
+    describe('and the user is a manager of the collection', () => {
+      beforeEach(() => {
+        collection = { ...collection, managers: [wallet.address] }
+      })
+
+      describe('and the collection is published', () => {
+        beforeEach(() => {
+          collection = { ...collection, is_published: true }
+        })
+
+        it('should return true', async () => {
+          expect(await hasAccess(wallet.address, collection)).toBe(true)
+        })
+      })
+
+      describe('and the collection is not published', () => {
+        beforeEach(() => {
+          collection = { ...collection, is_published: false }
+        })
+
+        it('should return false', async () => {
+          expect(await hasAccess(wallet.address, collection)).toBe(false)
+        })
+      })
+    })
+
+    describe('and the collection was transferred on chain', () => {
+      beforeEach(() => {
+        collection = { ...collection, is_published: true }
+      })
+
+      describe('and the database still stores the user as the owner', () => {
+        beforeEach(() => {
+          isOwnedBySpy.mockResolvedValue(true)
+        })
+
+        it('should return false', async () => {
+          expect(await hasAccess(wallet.address, collection)).toBe(false)
+        })
+      })
+
+      describe('and the user is the new on-chain creator', () => {
+        beforeEach(() => {
+          collection = { ...collection, eth_address: wallet.address }
+          isOwnedBySpy.mockResolvedValue(false)
+        })
+
+        it('should return true', async () => {
+          expect(await hasAccess(wallet.address, collection)).toBe(true)
+        })
       })
     })
   })
@@ -117,11 +158,19 @@ describe('when getting access for a collection', () => {
       collection = { ...dbTPCollectionMock }
     })
 
-    describe("when the user does not have access and it's not the manager of the collection", () => {
+    describe('and the user is a manager of the third party', () => {
       beforeEach(() => {
-        isOwnedBySpy.mockResolvedValueOnce(false)
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
-        ;(ThirdPartyService.isManager as jest.Mock).mockResolvedValueOnce(false)
+        jest.spyOn(ThirdPartyService, 'isManager').mockResolvedValueOnce(true)
+      })
+
+      it('should return true', async () => {
+        expect(await hasAccess(wallet.address, collection)).toBe(true)
+      })
+    })
+
+    describe('and the user is not a manager of the third party', () => {
+      beforeEach(() => {
+        jest.spyOn(ThirdPartyService, 'isManager').mockResolvedValueOnce(false)
       })
 
       it('should return false', async () => {
@@ -129,15 +178,14 @@ describe('when getting access for a collection', () => {
       })
     })
 
-    describe("when the user does not have access but it's the manager of the collection", () => {
+    describe('and the user was removed as a manager while the database still stores them as the owner', () => {
       beforeEach(() => {
-        isOwnedBySpy.mockResolvedValueOnce(false)
-        mockIsCommitteeMember.mockResolvedValueOnce(false)
-        ;(ThirdPartyService.isManager as jest.Mock).mockResolvedValueOnce(true)
+        isOwnedBySpy.mockResolvedValue(true)
+        jest.spyOn(ThirdPartyService, 'isManager').mockResolvedValueOnce(false)
       })
 
-      it('should return true', async () => {
-        expect(await hasAccess(wallet.address, collection)).toBe(true)
+      it('should return false', async () => {
+        expect(await hasAccess(wallet.address, collection)).toBe(false)
       })
     })
   })
@@ -214,14 +262,53 @@ describe('when checking if the user can see the full collection', () => {
   })
 
   it('should return false for a caller with no relationship to the collection', async () => {
-    isOwnedBySpy.mockResolvedValueOnce(false)
     mockIsCommitteeMember.mockResolvedValueOnce(false)
     const collection = {
       ...dbCollectionMock,
+      eth_address: '0x1111111111111111111111111111111111111111',
       minters: [],
       managers: [],
       is_published: true,
     }
     expect(await canSeeCollection(wallet.address, collection)).toBe(false)
+  })
+
+  describe('and the caller is only a minter stored in the database', () => {
+    let collection: CollectionAttributes
+
+    beforeEach(() => {
+      mockIsCommitteeMember.mockResolvedValueOnce(false)
+    })
+
+    describe('and the collection is a published third party collection', () => {
+      beforeEach(() => {
+        collection = {
+          ...dbTPCollectionMock,
+          minters: [wallet.address],
+          is_published: true,
+        }
+        jest.spyOn(ThirdPartyService, 'isManager').mockResolvedValueOnce(false)
+      })
+
+      it('should return false', async () => {
+        expect(await canSeeCollection(wallet.address, collection)).toBe(false)
+      })
+    })
+
+    describe('and the collection is a standard collection that is not published', () => {
+      beforeEach(() => {
+        collection = {
+          ...dbCollectionMock,
+          eth_address: '0x1111111111111111111111111111111111111111',
+          minters: [wallet.address],
+          managers: [],
+          is_published: false,
+        }
+      })
+
+      it('should return false', async () => {
+        expect(await canSeeCollection(wallet.address, collection)).toBe(false)
+      })
+    })
   })
 })

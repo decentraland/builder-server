@@ -157,7 +157,21 @@ export class ThirdPartyService {
           (graphThirdParty) => graphThirdParty.id === virtualThirdParty.id
         )
     )
-    return graphThirdParties.concat(virtualThirdPartiesNotInTheGraph)
+    const indexedRecords = virtualThirdPartiesNotInTheGraph.length
+      ? await thirdPartyAPI.fetchThirdPartiesByIds(
+          virtualThirdPartiesNotInTheGraph.map(({ id }) => id)
+        )
+      : []
+    const approvedIds = new Set(
+      indexedRecords
+        .filter((indexedRecord) => indexedRecord.isApproved)
+        .map((indexedRecord) => indexedRecord.id)
+    )
+    return graphThirdParties.concat(
+      virtualThirdPartiesNotInTheGraph.filter(
+        (virtualThirdParty) => !approvedIds.has(virtualThirdParty.id)
+      )
+    )
   }
 
   static async fetchReceiptById(hash: string) {

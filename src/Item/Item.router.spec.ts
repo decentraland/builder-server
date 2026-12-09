@@ -218,6 +218,10 @@ describe('Item router', () => {
       beforeEach(() => {
         dbItem.collection_id = 'aCollectionId'
         dbItem.blockchain_item_id = null
+        jest
+          .spyOn(Collection, 'findByIds')
+          .mockResolvedValueOnce([{ ...dbCollectionMock, item_count: 1 }])
+        jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce(null)
         resultingItem = toResultItem(dbItem)
       })
 
@@ -835,6 +839,9 @@ describe('Item router', () => {
         url = `/items/${dbTPItem.id}`
         dbTPItem = { ...dbTPItem, blockchain_item_id: null }
         itemToUpsert = utils.omit(dbTPItem, ['created_at', 'updated_at'])
+        jest
+          .spyOn(ItemCuration, 'findByCollectionAndItemIds')
+          .mockResolvedValue([])
       })
 
       describe('and the user upserting is not authorized to do so', () => {
@@ -1498,9 +1505,57 @@ describe('Item router', () => {
                 collection_id: tpCollectionMock.id,
                 urn: null,
               }
-              // Mock get TP item
               mockThirdPartyItemCurationExists(dbTPItem.id, false)
               mockThirdPartyURNExists(itemToUpsert.urn!, false)
+            })
+
+            it('should respond with a 400, signaling that the URN is not valid', () => {
+              return server
+                .put(buildURL(url))
+                .send({ item: itemToUpsert })
+                .set(createAuthHeaders('put', url))
+                .expect(400)
+                .then((response: any) => {
+                  expect(response.body).toEqual({
+                    error: 'The item URN is invalid.',
+                    data: {},
+                    ok: false,
+                  })
+                })
+            })
+          })
+
+          describe('and the item to insert is sent without the URN property', () => {
+            beforeEach(() => {
+              itemToUpsert = {
+                ...itemToUpsert,
+                collection_id: tpCollectionMock.id,
+              }
+            })
+
+            it('should respond with a 400, signaling that the URN is not valid', () => {
+              return server
+                .put(buildURL(url))
+                .send({ item: itemToUpsert })
+                .set(createAuthHeaders('put', url))
+                .expect(400)
+                .then((response: any) => {
+                  expect(response.body).toEqual({
+                    error: 'The item URN is invalid.',
+                    data: {},
+                    ok: false,
+                  })
+                })
+            })
+          })
+
+          describe('and the item to insert has the URN of a standard item', () => {
+            beforeEach(() => {
+              itemToUpsert = {
+                ...itemToUpsert,
+                collection_id: tpCollectionMock.id,
+                urn: `urn:decentraland:amoy:collections-v2:${dbCollectionMock.contract_address}:0`,
+              }
             })
 
             it('should respond with a 400, signaling that the URN is not valid', () => {
@@ -1528,6 +1583,90 @@ describe('Item router', () => {
           ...utils.omit(dbItem, ['created_at', 'updated_at']),
           urn: null,
         }
+      })
+
+      describe('and the item has a third party URN', () => {
+        beforeEach(() => {
+          itemToUpsert = {
+            ...itemToUpsert,
+            urn: `${tpCollectionMock.third_party_id}:${tpCollectionMock.urn_suffix}:an-item-urn-suffix`,
+          }
+          mockItem.findOne.mockResolvedValueOnce(undefined)
+          mockOwnableCanUpsert(Item, itemToUpsert.id, wallet.address, true)
+          mockItem.upsert.mockImplementation((createdItem) =>
+            Promise.resolve({ ...createdItem, blockchain_item_id: null })
+          )
+        })
+
+        describe('and the item belongs to a standard collection', () => {
+          beforeEach(() => {
+            mockCollection.findByIds.mockResolvedValueOnce([
+              {
+                ...collectionMock,
+                eth_address: wallet.address,
+                contract_address: null,
+                item_count: 1,
+              },
+            ])
+            mockIsCollectionPublished(collectionMock.id, false)
+          })
+
+          it('should respond with a 400 signaling that the URN is invalid', () => {
+            return server
+              .put(buildURL(url))
+              .send({ item: itemToUpsert })
+              .set(createAuthHeaders('put', url))
+              .expect(400)
+              .then((response: any) => {
+                expect(response.body).toEqual({
+                  error: 'The item URN is invalid.',
+                  data: {},
+                  ok: false,
+                })
+              })
+          })
+
+          it('should not upsert the item', () => {
+            return server
+              .put(buildURL(url))
+              .send({ item: itemToUpsert })
+              .set(createAuthHeaders('put', url))
+              .then(() => {
+                expect(mockItem.upsert).not.toHaveBeenCalled()
+              })
+          })
+        })
+
+        describe('and the item is an orphan item', () => {
+          beforeEach(() => {
+            itemToUpsert = { ...itemToUpsert, collection_id: null }
+          })
+
+          it('should respond with a 400 signaling that the URN is invalid', () => {
+            return server
+              .put(buildURL(url))
+              .send({ item: itemToUpsert })
+              .set(createAuthHeaders('put', url))
+              .expect(400)
+              .then((response: any) => {
+                expect(response.body).toEqual({
+                  error: 'The item URN is invalid.',
+                  data: {},
+                  ok: false,
+                })
+              })
+          })
+
+          it('should not upsert the item', () => {
+            return server
+              .put(buildURL(url))
+              .send({ item: itemToUpsert })
+              .set(createAuthHeaders('put', url))
+              .then(() => {
+                expect(mockItem.upsert).not.toHaveBeenCalled()
+              })
+          })
+        })
       })
 
       describe('and the item is an orphan item', () => {

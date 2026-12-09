@@ -50,6 +50,78 @@ describe('when building the forum post of a collection with creator-controlled t
   })
 })
 
+describe('when building the forum post of a collection with an item thumbnail', () => {
+  let collection: CollectionAttributes
+  let items: FullItem[]
+  let thumbnailHash: string
+
+  beforeEach(() => {
+    collection = { ...dbCollectionMock }
+  })
+
+  describe('and the thumbnail hash is a content hash', () => {
+    beforeEach(() => {
+      thumbnailHash = 'QmPP232rkN2UDg8yGAyJ6hkHGsDFwXivcv9MXFfnW8r34y'
+      items = [
+        {
+          ...Bridge.toFullItem(dbItemMock, collection),
+          thumbnail: 'thumbnail.png',
+          contents: { 'thumbnail.png': thumbnailHash },
+        },
+      ]
+    })
+
+    it('should embed the thumbnail image in a new post', () => {
+      expect(
+        buildThirdPartyCollectionForumPost(collection, items).raw
+      ).toContain(`/storage/contents/${thumbnailHash})`)
+    })
+
+    it('should embed the thumbnail image in an update reply', () => {
+      expect(buildCollectionForumUpdateReply('old post', items)).toContain(
+        `/storage/contents/${thumbnailHash})`
+      )
+    })
+  })
+
+  describe('and the thumbnail hash breaks out of the image markdown', () => {
+    beforeEach(() => {
+      thumbnailHash = 'x)\n\n[x](https://example.com)'
+      items = [
+        {
+          ...Bridge.toFullItem(dbItemMock, collection),
+          thumbnail: 'thumbnail.png',
+          contents: { 'thumbnail.png': thumbnailHash },
+        },
+      ]
+    })
+
+    it('should not embed an image in a new post', () => {
+      expect(
+        buildThirdPartyCollectionForumPost(collection, items).raw
+      ).not.toContain('![](')
+    })
+
+    it('should not leave the injected link in a new post', () => {
+      expect(
+        buildThirdPartyCollectionForumPost(collection, items).raw
+      ).not.toContain('[x](')
+    })
+
+    it('should not embed an image in an update reply', () => {
+      expect(buildCollectionForumUpdateReply('old post', items)).not.toContain(
+        '![]('
+      )
+    })
+
+    it('should not leave the injected link in an update reply', () => {
+      expect(buildCollectionForumUpdateReply('old post', items)).not.toContain(
+        '[x]('
+      )
+    })
+  })
+})
+
 describe('when building the forum links of a collection', () => {
   let collection: CollectionAttributes
   let items: FullItem[]

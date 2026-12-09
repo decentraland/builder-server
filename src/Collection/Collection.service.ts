@@ -653,16 +653,18 @@ export class CollectionService {
 
     let collection = dbCollection
     try {
-      collection = await this.syncOwnerFromChain(dbCollection)
+      if (dbCollection.contract_address) {
+        collection = await this.getDCLCollection(dbCollection)
+        await this.storeOwner(dbCollection, collection.eth_address)
+      }
     } catch (error) {
-      // Without the chain, the stored owner is the best answer there is.
       console.error(
         `Could not sync the owner of collection ${id} from chain`,
         error
       )
     }
     return (
-      collection.eth_address === ethAddress ||
+      this.isOwner(collection, ethAddress) ||
       this.isDCLManagerOfCollection(collection, ethAddress)
     )
   }
@@ -684,20 +686,7 @@ export class CollectionService {
     if (!remoteCollection) {
       return dbCollection
     }
-
-    const ethAddress = remoteCollection.creator.toLowerCase()
-    if (dbCollection.eth_address.toLowerCase() !== ethAddress) {
-      // Items first: the collection row is what marks the sync as done, so a failure before it is retried.
-      await Item.update(
-        { eth_address: ethAddress },
-        { collection_id: dbCollection.id }
-      )
-      await Collection.update(
-        { eth_address: ethAddress },
-        { id: dbCollection.id }
-      )
-      dbCollection.eth_address = ethAddress
-    }
+    await this.storeOwner(dbCollection, remoteCollection.creator)
     return Bridge.mergeCollection(dbCollection, remoteCollection)
   }
 
@@ -710,22 +699,22 @@ export class CollectionService {
     ethAddress: string
   ): Promise<boolean> {
     const collection = await Collection.findOne<CollectionAttributes>(id)
+    return !!collection && this.canSyncPublicationOf(collection, ethAddress)
+  }
+
+  /**
+   * Checks if an address can store the on-chain owner of a collection.
+   * @param id - The id of the collection.
+   * @param ethAddress - The address to check.
+   */
+  public async canSyncOwner(id: string, ethAddress: string): Promise<boolean> {
+    const collection = await Collection.findOne<CollectionAttributes>(id)
     if (!collection) {
       return false
     }
-    if (isTPCollection(collection)) {
-      return ThirdPartyService.isManager(collection.third_party_id, ethAddress)
-    }
-    if (
-      collection.eth_address === ethAddress ||
-      (await isCommitteeMember(ethAddress))
-    ) {
-      return true
-    }
-    const remoteCollection = await this.getDCLCollection(collection)
     return (
-      remoteCollection.eth_address === ethAddress ||
-      this.isDCLManagerOfCollection(remoteCollection, ethAddress)
+      (!isTPCollection(collection) && this.isOwner(collection, ethAddress)) ||
+      this.canSyncPublicationOf(collection, ethAddress)
     )
   }
 
@@ -881,6 +870,30 @@ export class CollectionService {
     }
   }
 
+  private async canSyncPublicationOf(
+    collection: CollectionAttributes,
+    ethAddress: string
+  ): Promise<boolean> {
+    if (isTPCollection(collection)) {
+      return ThirdPartyService.isManager(collection.third_party_id, ethAddress)
+    }
+    if (await isCommitteeMember(ethAddress)) {
+      return true
+    }
+    const remoteCollection = await this.getDCLCollection(collection)
+    return (
+      this.isOwner(remoteCollection, ethAddress) ||
+      this.isDCLManagerOfCollection(remoteCollection, ethAddress)
+    )
+  }
+
+  private isOwner(
+    collection: CollectionAttributes,
+    ethAddress: string
+  ): boolean {
+    return collection.eth_address.toLowerCase() === ethAddress.toLowerCase()
+  }
+
   private async getDCLCollection(
     dbCollection: CollectionAttributes
   ): Promise<CollectionAttributes> {
@@ -891,6 +904,24 @@ export class CollectionService {
     return remoteCollection
       ? Bridge.mergeCollection(dbCollection, remoteCollection)
       : dbCollection
+  }
+
+  private async storeOwner(
+    dbCollection: CollectionAttributes,
+    owner: string
+  ): Promise<void> {
+    const ethAddress = owner.toLowerCase()
+    if (dbCollection.eth_address.toLowerCase() === ethAddress) {
+      return
+    }
+    await Item.update(
+      { eth_address: ethAddress },
+      { collection_id: dbCollection.id }
+    )
+    await Collection.update(
+      { eth_address: ethAddress },
+      { id: dbCollection.id }
+    )
   }
 
   private async checkIfNameIsValid(id: string, name: string): Promise<void> {

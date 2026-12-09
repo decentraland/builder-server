@@ -128,8 +128,12 @@ describe('when handling a request', () => {
         const fetchCollectionsByAuthorizedUserSpy = jest
           .spyOn(collectionAPI, 'fetchCollectionsByAuthorizedUser')
           .mockResolvedValueOnce([
-            { id: 'contractAddress1' },
-            { id: 'contractAddress2' },
+            { id: 'contractAddress1', creator: 'ethaddress', managers: [] },
+            {
+              id: 'contractAddress2',
+              creator: '0xanother',
+              managers: ['ethAddress'],
+            },
           ] as any)
 
         const findByContractAddressesSpy = jest
@@ -179,6 +183,40 @@ describe('when handling a request', () => {
           'tpCollectionId1',
           'tpCollectionId2',
         ])
+      })
+
+      describe('and the caller is only a minter of a collection', () => {
+        let findByContractAddressesSpy: jest.SpyInstance
+        let req: AuthRequest
+
+        beforeEach(() => {
+          req = { auth: { ethAddress: 'ethAddress' } } as AuthRequest
+          jest
+            .spyOn(collectionAPI, 'fetchCollectionsByAuthorizedUser')
+            .mockResolvedValueOnce([
+              {
+                id: 'contractAddress1',
+                creator: '0xanother',
+                managers: [],
+                minters: ['ethaddress'],
+              },
+            ] as any)
+          findByContractAddressesSpy = jest
+            .spyOn(Collection, 'findByContractAddresses')
+            .mockResolvedValueOnce([])
+          jest
+            .spyOn(ThirdPartyService, 'getThirdParties')
+            .mockResolvedValueOnce([])
+          jest
+            .spyOn(Collection, 'findByThirdPartyIds')
+            .mockResolvedValueOnce([])
+          jest.spyOn(service, 'getLatestByIds').mockResolvedValueOnce([])
+        })
+
+        it('should not ask for the curation of that collection', async () => {
+          await router.getCollectionCurations(req)
+          expect(findByContractAddressesSpy).toHaveBeenCalledWith([])
+        })
       })
     })
   })
@@ -792,7 +830,7 @@ describe('when handling a request', () => {
             let mockItem: ItemAttributes
             let mockItemsWithCount: ItemAttributes & { total_count: number }
             let updateItemSpy: jest.SpyInstance<
-              ReturnType<typeof Item['upsert']>
+              ReturnType<typeof Item['update']>
             >
 
             beforeEach(() => {
@@ -832,8 +870,8 @@ describe('when handling a request', () => {
                 .spyOn(Item, 'findByCollectionId')
                 .mockResolvedValueOnce([mockItemsWithCount])
               updateItemSpy = jest
-                .spyOn(Item, 'upsert')
-                .mockResolvedValueOnce(mockItem)
+                .spyOn(Item, 'update')
+                .mockResolvedValueOnce(undefined)
             })
 
             describe('and the smart wearable has updated the video', () => {
@@ -861,7 +899,10 @@ describe('when handling a request', () => {
                   rejection_reasons: null,
                   rejection_message: null,
                 })
-                expect(updateItemSpy).toHaveBeenCalledWith(mockItem)
+                expect(updateItemSpy).toHaveBeenCalledWith(
+                  { video: newVideoHash },
+                  { id: mockItem.id }
+                )
               })
             })
 

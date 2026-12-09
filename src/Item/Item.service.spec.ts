@@ -1,4 +1,5 @@
 import {
+  collectionFragmentMock,
   dbCollectionMock as baseDbCollectionMock,
   dbTPCollectionMock as baseDbTPCollectionMock,
   thirdPartyFragmentMock,
@@ -9,6 +10,7 @@ import {
   dbItemEmoteMock,
   itemFragmentMock,
 } from '../../spec/mocks/items'
+import { itemCurationMock } from '../../spec/mocks/itemCuration'
 import { wearableMock } from '../../spec/mocks/peer'
 import {
   mockFetchCatalystItems,
@@ -18,6 +20,7 @@ import {
 import { CollectionAttributes } from '../Collection'
 import { Collection } from '../Collection/Collection.model'
 import { CollectionService } from '../Collection/Collection.service'
+import { ItemCuration, ItemCurationAttributes } from '../Curation/ItemCuration'
 import { Bridge } from '../ethereum/api/Bridge'
 import { collectionAPI } from '../ethereum/api/collection'
 import { peerAPI } from '../ethereum/api/peer'
@@ -150,6 +153,43 @@ describe('Item Service', () => {
             '0xnewCreator'
           )
         ).rejects.toThrowError(ThirdPartyItemInsertByURNError)
+      })
+    })
+
+    describe('and the item belongs to a published collection that was transferred on-chain', () => {
+      let newOwner: string
+
+      beforeEach(() => {
+        newOwner = '0x00000000000000000000000000000000000000bb'
+        dbItem = {
+          ...dbItemMock,
+          eth_address: '0x00000000000000000000000000000000000000aa',
+          blockchain_item_id: null,
+        }
+        jest.spyOn(Item, 'findOne').mockResolvedValueOnce(dbItem)
+        jest
+          .spyOn(CollectionService.prototype, 'getDBCollection')
+          .mockResolvedValueOnce(dbCollectionMock)
+        jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce({
+          ...collectionFragmentMock,
+          creator: newOwner,
+        })
+        jest
+          .spyOn(CollectionService.prototype, 'isDCLPublished')
+          .mockResolvedValueOnce(true)
+        jest.spyOn(Item, 'upsert').mockResolvedValueOnce(dbItem)
+        mockFetchCollectionWithItem(null, null)
+        mockFetchCatalystItems([])
+      })
+
+      it('should save the item with the on-chain creator as its owner', async () => {
+        await service.upsertItem(
+          Bridge.toFullItem(dbItem, dbCollectionMock),
+          newOwner
+        )
+        expect(Item.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({ eth_address: newOwner })
+        )
       })
     })
 
@@ -466,6 +506,52 @@ describe('Item Service', () => {
     })
   })
 
+  describe('when getting an item that belongs to a collection and has no blockchain item id', () => {
+    beforeEach(() => {
+      dbItem = {
+        ...dbItemMock,
+        collection_id: dbCollectionMock.id,
+        blockchain_item_id: null,
+      }
+      jest.spyOn(Item, 'findOne').mockResolvedValueOnce(dbItem)
+      jest
+        .spyOn(Collection, 'findByIds')
+        .mockResolvedValueOnce([{ ...dbCollectionMock, item_count: 1 }])
+    })
+
+    describe('and the collection was transferred on-chain', () => {
+      let newOwner: string
+
+      beforeEach(() => {
+        newOwner = '0x00000000000000000000000000000000000000aa'
+        jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce({
+          ...collectionFragmentMock,
+          creator: newOwner,
+        })
+      })
+
+      it('should return the collection owned by the on-chain creator', () => {
+        return expect(service.getItem(dbItem.id)).resolves.toEqual(
+          expect.objectContaining({
+            collection: expect.objectContaining({ eth_address: newOwner }),
+          })
+        )
+      })
+    })
+
+    describe('and the collection is not on-chain', () => {
+      beforeEach(() => {
+        jest.spyOn(collectionAPI, 'fetchCollection').mockResolvedValueOnce(null)
+      })
+
+      it('should return the item without a collection', () => {
+        return expect(service.getItem(dbItem.id)).resolves.toEqual(
+          expect.objectContaining({ collection: undefined })
+        )
+      })
+    })
+  })
+
   describe('when getting an item utility by its contract address and blockchain item id', () => {
     beforeEach(() => {
       dbItem = {
@@ -500,6 +586,63 @@ describe('Item Service', () => {
         return expect(
           service.getItemUtilityByContractAddressAndTokenId('0xa', '1')
         ).resolves.toEqual('utility')
+      })
+    })
+  })
+
+  describe('when getting a third party item whose collection has a submitted sibling', () => {
+    let siblingCuration: ItemCurationAttributes
+
+    beforeEach(() => {
+      dbTPItem = { ...dbTPItemMock, collection_id: dbTPCollectionMock.id }
+      siblingCuration = { ...itemCurationMock, item_id: 'aSubmittedSiblingId' }
+      jest.spyOn(Item, 'findOne').mockResolvedValueOnce(dbTPItem)
+      jest
+        .spyOn(Collection, 'findOne')
+        .mockResolvedValueOnce(dbTPCollectionMock)
+      jest
+        .spyOn(ItemCuration, 'findLastByCollectionId')
+        .mockResolvedValueOnce(siblingCuration)
+      jest.spyOn(peerAPI, 'fetchWearables').mockResolvedValueOnce([])
+    })
+
+    describe('and the item was never submitted', () => {
+      beforeEach(() => {
+        jest
+          .spyOn(ItemCuration, 'findByCollectionAndItemIds')
+          .mockResolvedValueOnce([])
+      })
+
+      it('should return the item as not published', async () => {
+        const { item } = await service.getItem(dbTPItem.id)
+        expect(item.is_published).toBe(false)
+      })
+
+      it('should return the collection as published', async () => {
+        const { collection } = await service.getItem(dbTPItem.id)
+        expect(collection?.is_published).toBe(true)
+      })
+
+      it('should look for the curation of the requested item', async () => {
+        await service.getItem(dbTPItem.id)
+        expect(
+          ItemCuration.findByCollectionAndItemIds
+        ).toHaveBeenCalledWith(dbTPCollectionMock.id, [dbTPItem.id])
+      })
+    })
+
+    describe('and the item was submitted too', () => {
+      beforeEach(() => {
+        jest
+          .spyOn(ItemCuration, 'findByCollectionAndItemIds')
+          .mockResolvedValueOnce([
+            { ...itemCurationMock, item_id: dbTPItem.id, total_count: 1 },
+          ])
+      })
+
+      it('should return the item as published', async () => {
+        const { item } = await service.getItem(dbTPItem.id)
+        expect(item.is_published).toBe(true)
       })
     })
   })
@@ -588,27 +731,65 @@ describe('Item Service', () => {
           ])
         })
 
-        it('should update the item video with the new video content hash', async () => {
-          const collectionId = 'collectionId'
-          const updateSpy = jest.spyOn(Item, 'upsert').mockResolvedValue({
-            ...dbItem,
-            video: 'videoHash',
-          })
-          await service.updateDCLItemsContent(collectionId)
-          expect(updateSpy).toHaveBeenCalledWith({
-            ...dbItem,
-            video: 'videoHash',
-            updated_at: expect.anything(),
-          })
+        it('should update only the video of the item with the new video content hash', async () => {
+          await service.updateDCLItemsContent('collectionId')
+          expect(Item.update).toHaveBeenCalledWith(
+            { video: 'videoHash' },
+            { id: dbItem.id }
+          )
+        })
+
+        it('should not write the rest of the item back', async () => {
+          await service.updateDCLItemsContent('collectionId')
+          expect(Item.upsert).not.toHaveBeenCalled()
         })
       })
 
       describe('and the item does not have an updated video', () => {
         it('should not update the item video', async () => {
-          const collectionId = 'collectionId'
-          const updateSpy = jest.spyOn(Item, 'upsert')
-          await service.updateDCLItemsContent(collectionId)
-          expect(updateSpy).not.toHaveBeenCalled()
+          await service.updateDCLItemsContent('collectionId')
+          expect(Item.update).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('and the item has a video stored but none in its contents', () => {
+        beforeEach(() => {
+          dbItem = {
+            ...dbItemMock,
+            contents: { ...dbItemMock.contents, 'male/game.js': 'hash1' },
+            video: 'videoHash',
+          }
+          jest
+            .spyOn(Item, 'findByCollectionId')
+            .mockReset()
+            .mockResolvedValueOnce([{ ...dbItem, total_count: 1 }])
+        })
+
+        it('should clear the video of the item', async () => {
+          await service.updateDCLItemsContent('collectionId')
+          expect(Item.update).toHaveBeenCalledWith(
+            { video: null },
+            { id: dbItem.id }
+          )
+        })
+      })
+
+      describe('and the item has no video stored nor in its contents', () => {
+        beforeEach(() => {
+          dbItem = {
+            ...dbItemMock,
+            contents: { ...dbItemMock.contents, 'male/game.js': 'hash1' },
+            video: null as any,
+          }
+          jest
+            .spyOn(Item, 'findByCollectionId')
+            .mockReset()
+            .mockResolvedValueOnce([{ ...dbItem, total_count: 1 }])
+        })
+
+        it('should not update the item video', async () => {
+          await service.updateDCLItemsContent('collectionId')
+          expect(Item.update).not.toHaveBeenCalled()
         })
       })
     })
@@ -621,10 +802,8 @@ describe('Item Service', () => {
       })
 
       it('should not update the item', async () => {
-        const collectionId = 'collectionId'
-        const updateSpy = jest.spyOn(Item, 'upsert')
-        await service.updateDCLItemsContent(collectionId)
-        expect(updateSpy).not.toHaveBeenCalled()
+        await service.updateDCLItemsContent('collectionId')
+        expect(Item.update).not.toHaveBeenCalled()
       })
     })
   })

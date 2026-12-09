@@ -1,9 +1,7 @@
 import { ThirdPartyService } from '../ThirdParty/ThirdParty.service'
-import { Collection } from './Collection.model'
 import { CollectionAttributes } from './Collection.types'
 import { isCommitteeMember } from '../Committee'
 import { isTPCollection } from '../utils/urn'
-import { Ownable } from '../Ownable'
 
 export async function hasPublicAccess(
   eth_address: string,
@@ -20,17 +18,15 @@ export async function hasAccess(
   eth_address: string,
   collection: CollectionAttributes
 ): Promise<boolean> {
-  const [isOwner, isCommittee, hasManagerAccess] = await Promise.all([
-    new Ownable(Collection).isOwnedBy(collection.id, eth_address),
+  const [isCommittee, isOwnerOrManager] = await Promise.all([
     isCommitteeMember(eth_address),
     isTPCollection(collection)
       ? ThirdPartyService.isManager(collection.third_party_id, eth_address)
-      : // The function isManager only works for collections that were merged with a remote collection.
-        // The is_published property exists only in merged collections.
-        !!collection.is_published && isManager(eth_address, collection),
+      : collection.eth_address.toLowerCase() === eth_address.toLowerCase() ||
+        (!!collection.is_published && isManager(eth_address, collection)),
   ])
 
-  return isOwner || isCommittee || hasManagerAccess
+  return isCommittee || isOwnerOrManager
 }
 
 export function isMinter(
@@ -46,9 +42,14 @@ export async function canSeeCollection(
   eth_address: string,
   collection: CollectionAttributes
 ): Promise<boolean> {
+  const isOnChainMinter =
+    !isTPCollection(collection) &&
+    !!collection.is_published &&
+    isMinter(eth_address, collection)
+
   return (
     isAdminUser(eth_address) ||
-    isMinter(eth_address, collection) ||
+    isOnChainMinter ||
     (await hasAccess(eth_address, collection))
   )
 }

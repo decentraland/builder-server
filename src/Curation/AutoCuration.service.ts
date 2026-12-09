@@ -104,7 +104,11 @@ export type SubmittedChanges = {
   items: ItemAttributes[]
   previousStatus?: CurationStatus
   latestStartId?: string
+  /** Past the owner's daily limit the changes go to a curator without an automated review. */
+  limitReached?: boolean
 }
+
+export const LIMIT_REACHED_REASON = 'limit_reached'
 
 export function getStartOfTodayUTC(now = new Date()): Date {
   return new Date(
@@ -112,16 +116,13 @@ export function getStartOfTodayUTC(now = new Date()): Date {
   )
 }
 
-/**
- * Counts the automated reviews a creator used: every start that is not a sweep re-send or an edit run, since the latest human
- * decision. Expects the day's events newest first.
- */
+/** Counts the automated reviews a creator used: every start that is not a sweep re-send, an edit run or a request that was never sent. */
 export function countValidationAttempts(
-  eventsNewestFirst: CollectionEventAttributes[]
+  events: CollectionEventAttributes[]
 ): number {
   // A start whose request never reached the topic did not run; it is not held against the creator.
   const unsentValidationIds = new Set(
-    eventsNewestFirst
+    events
       .filter(
         (event) =>
           event.type === CollectionEventType.REVIEW_AUTOMATED_ERROR &&
@@ -130,10 +131,7 @@ export function countValidationAttempts(
       .map((event) => event.payload.validationId)
   )
   let attempts = 0
-  for (const event of eventsNewestFirst) {
-    if (HUMAN_DECISION_EVENT_TYPES.includes(event.type)) {
-      break
-    }
+  for (const event of events) {
     if (
       event.type === CollectionEventType.REVIEW_AUTOMATED_STARTED &&
       !UNCOUNTED_TRIGGERS.includes(
@@ -261,9 +259,8 @@ export class AutoCurationService {
   }
 
   /**
-   * Reads what a creator's request would send to the validator, refusing it while a run is in flight or past the
-   * daily limit, before the request is stored. Null when the review flow is off or the collection has nothing a
-   * validator could judge.
+   * Reads what a creator's request would send to the validator, refusing it while a run is in flight, before the
+   * request is stored. Null when the review flow is off or the collection has nothing a validator could judge.
    */
   async prepareChanges(
     collectionId: string,
@@ -287,16 +284,22 @@ export class AutoCurationService {
       if (await this.isValidationInProgress(collectionId)) {
         throw new ValidationInProgressError(collectionId)
       }
-      const retryAt = await this.getDailyLimitRetryAt(collectionId)
-      if (retryAt) {
-        throw new ValidationLimitReachedError(collectionId, retryAt)
-      }
     }
+    // Soft for changes: checked outside the owner lock, so submissions racing on several collections can overshoot.
+    const limitReached =
+      items.length > 0 &&
+      !!(await this.getDailyLimitRetryAt(collection.eth_address))
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED
     )
-    return { collection, items, previousStatus, latestStartId: latestStart?.id }
+    return {
+      collection,
+      items,
+      previousStatus,
+      latestStartId: latestStart?.id,
+      limitReached,
+    }
   }
 
   /**
@@ -341,6 +344,16 @@ export class AutoCurationService {
             ...(note ? { note } : {}),
           },
         })
+        if (changes.limitReached) {
+          await CollectionEvent.record({
+            collection_id: collection.id,
+            type: CollectionEventType.REVIEW_HUMAN_REQUIRED,
+            actor: CollectionEventActor.SYSTEM,
+            actor_address: null,
+            payload: { reason: LIMIT_REACHED_REASON },
+          })
+          return undefined
+        }
         return this.recordStart(collection, items, 'changes')
       })
       this.sendInBackground(started)
@@ -473,18 +486,28 @@ export class AutoCurationService {
     limit: number,
     canSeeValidationIds: boolean
   ): Promise<CollectionEventsPage<CollectionEventAttributes>> {
-    const rows = await CollectionEvent.findPageByCollectionId(
-      collectionId,
-      limit,
-      getOffset(page, limit)
-    )
+    const [rows, collection] = await Promise.all([
+      CollectionEvent.findPageByCollectionId(
+        collectionId,
+        limit,
+        getOffset(page, limit)
+      ),
+      Collection.findOne<CollectionAttributes>(collectionId),
+    ])
     const total = Number(rows[0]?.total_count ?? 0)
     const results = rows.map((row) => {
       const event = utils.omit<CollectionEventAttributes>(row, ['total_count'])
       return canSeeValidationIds ? event : redactCollectionEvent(event)
     })
 
-    return generatePaginatedResponse(results, total, limit, page)
+    return {
+      ...generatePaginatedResponse(results, total, limit, page),
+      // Third Party collections never run automated reviews. Managers see it too: their requests use it.
+      reviewsUsedToday:
+        collection && !isTPCollection(collection)
+          ? await this.countReviewsUsedToday(collection.eth_address)
+          : 0,
+    }
   }
 
   /** Re-sends validations that ended in a retryable error, or whose start is older than the stale threshold and got no verdict. */
@@ -726,26 +749,33 @@ export class AutoCurationService {
       throw new ValidationInProgressError(collectionId)
     }
 
-    const retryAt = await this.getDailyLimitRetryAt(collectionId)
-    if (retryAt) {
-      throw new ValidationLimitReachedError(collectionId, retryAt)
-    }
-
-    const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
-      collectionId,
-      CollectionEventType.REVIEW_AUTOMATED_STARTED
-    )
-    const itemsToValidate = await this.findItemsToRetry(collection, latestStart)
-    if (!itemsToValidate) {
-      throw new NothingToRevalidateError(collectionId)
-    }
-
-    // The start goes first: a reopened request with no run behind it would never be recovered by the sweep.
-    const started = await this.recordStart(
-      collection,
-      itemsToValidate,
-      'retry',
-      ethAddress
+    // The limit is the owner's, so retries on their other collections must not pass the same count at once.
+    const started = await withCollectionLock(
+      `review-limit:${collection.eth_address.toLowerCase()}`,
+      async () => {
+        const retryAt = await this.getDailyLimitRetryAt(collection.eth_address)
+        if (retryAt) {
+          throw new ValidationLimitReachedError(collectionId, retryAt)
+        }
+        const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
+          collectionId,
+          CollectionEventType.REVIEW_AUTOMATED_STARTED
+        )
+        const itemsToValidate = await this.findItemsToRetry(
+          collection,
+          latestStart
+        )
+        if (!itemsToValidate) {
+          throw new NothingToRevalidateError(collectionId)
+        }
+        // The start goes first: a reopened request with no run behind it would never be recovered by the sweep.
+        return this.recordStart(
+          collection,
+          itemsToValidate,
+          'retry',
+          ethAddress
+        )
+      }
     )
     if (latestCuration?.status === CurationStatus.REJECTED) {
       await this.createPendingCuration(collectionId)
@@ -1003,23 +1033,24 @@ export class AutoCurationService {
     return notices
   }
 
-  /** A sweep re-send or an edit run does not count: the changes supersede it, and its verdict is no longer the latest. */
+  /**
+   * A sweep re-send or an edit run does not count: the changes supersede it, and its verdict is no longer the latest.
+   * The daily limit is not checked again: the request passed it and is already stored, and a run on another of the
+   * owner's collections since would leave these changes without one.
+   */
   private async wasOvertaken(changes: SubmittedChanges): Promise<boolean> {
     const collectionId = changes.collection.id
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED
     )
-    if (
-      latestStart &&
+    return (
+      !!latestStart &&
       latestStart.id !== changes.latestStartId &&
       !UNCOUNTED_TRIGGERS.includes(
         latestStart.payload.trigger as ValidationTrigger
       )
-    ) {
-      return true
-    }
-    return (await this.getDailyLimitRetryAt(collectionId)) !== null
+    )
   }
 
   private async reopenValidatorRejection(collectionId: string): Promise<void> {
@@ -1323,18 +1354,21 @@ export class AutoCurationService {
     return false
   }
 
-  /** Returns when validations are allowed again if the daily limit was reached, null otherwise. */
-  private async getDailyLimitRetryAt(
-    collectionId: string
-  ): Promise<Date | null> {
-    const startOfToday = getStartOfTodayUTC()
-    const todaysEvents = await CollectionEvent.findByCollectionIdSince(
-      collectionId,
-      startOfToday
+  /** The automated reviews used today across every collection of the owner. */
+  async countReviewsUsedToday(owner: string): Promise<number> {
+    return countValidationAttempts(
+      await CollectionEvent.findAttemptEventsByOwnerSince(
+        owner,
+        getStartOfTodayUTC()
+      )
     )
-    return countValidationAttempts(todaysEvents) >=
+  }
+
+  /** Returns when the owner's collections may be validated again if the daily limit was reached, null otherwise. */
+  private async getDailyLimitRetryAt(owner: string): Promise<Date | null> {
+    return (await this.countReviewsUsedToday(owner)) >=
       MAX_VALIDATION_ATTEMPTS_PER_DAY
-      ? new Date(startOfToday.getTime() + DAY_MS)
+      ? new Date(getStartOfTodayUTC().getTime() + DAY_MS)
       : null
   }
 

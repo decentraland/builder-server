@@ -767,8 +767,8 @@ export class CurationRouter extends Router {
       attributes.is_mapping_complete = itemData.is_mapping_complete
     }
 
-    // A creator submitting changes waits for the running automated review and for the daily limit; the
-    // request is refused before anything is written so the client can tell them.
+    // A creator submitting changes waits for the running automated review; the request is refused before
+    // anything is written so the client can tell them. Past the daily limit the changes go to a curator.
     const isChangesSubmission =
       type === CurationType.COLLECTION &&
       !attributes.assignee &&

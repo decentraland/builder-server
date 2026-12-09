@@ -2468,6 +2468,7 @@ describe('AutoCurationService', () => {
       )
 
       await service.onStandardCollectionPublished(dbCollectionMock, ethAddress)
+      await new Promise((resolve) => setImmediate(resolve))
 
       expect(mockSendValidation).toHaveBeenCalledTimes(1)
     })

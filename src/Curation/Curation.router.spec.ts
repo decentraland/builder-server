@@ -21,6 +21,7 @@ import { CurationService } from './Curation.service'
 import { CurationStatus } from './Curation.types'
 import { createAssigneeEventPost, getPost } from '../Forum'
 import { curationNotifications } from './notifications'
+import { syncCurationThread } from './slackThreads'
 import { AutoCurationService } from './AutoCuration.service'
 import {
   CollectionBusyError,
@@ -46,6 +47,7 @@ jest.mock('../Forum')
 jest.mock('../utils/features')
 jest.mock('./CollectionEvent/CollectionEvent.model')
 jest.mock('./notifications')
+jest.mock('./slackThreads')
 jest.mock('./AutoCuration.service')
 jest.mock('./collectionLock', () => ({
   withCollectionLock: jest.fn((_: string, task: () => Promise<unknown>) =>
@@ -1665,6 +1667,7 @@ describe('when handling a request', () => {
 
             expect(collectionAPI.fetchCollection).not.toHaveBeenCalled()
             expect(curationNotifications.reviewRequested).not.toHaveBeenCalled()
+            expect(syncCurationThread).toHaveBeenCalledWith('some id')
             expect(
               AutoCurationService.prototype.onChangesSubmitted
             ).not.toHaveBeenCalled()

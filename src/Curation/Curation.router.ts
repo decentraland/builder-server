@@ -820,6 +820,9 @@ export class CurationRouter extends Router {
         } else {
           void this.autoCurationService.onChangesSubmittedInBackground(id)
         }
+      } else {
+        // A first request posts no notice of its own, so the thread's root learns here that it waits for a curator.
+        void syncCurationThread(id)
       }
     }
 

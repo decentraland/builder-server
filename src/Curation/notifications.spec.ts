@@ -380,6 +380,15 @@ describe('when a creator comments on a review', () => {
     )
   })
 
+  it('should keep at most one blank line between paragraphs', async () => {
+    await curationNotifications.commentPosted(
+      dbCollectionMock.id,
+      creator,
+      'First\n\n\n\n\nSecond'
+    )
+    expect(sentText()).toMatch(/:\n> First\n> \n> Second$/)
+  })
+
   it('should cut a long message', async () => {
     await curationNotifications.commentPosted(
       dbCollectionMock.id,

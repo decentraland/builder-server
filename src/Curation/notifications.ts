@@ -116,7 +116,11 @@ export const curationNotifications = {
   ): Promise<void> {
     await postToCurationThread(collectionId, async (collection) => {
       const author = await describeAddress(authorAddress, 'creator')
-      const text = message.trim().replace(/\r\n?/g, '\n')
+      // One blank line at most between paragraphs: a comment of newlines must not flood the channel.
+      const text = message
+        .trim()
+        .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
       // Cut before escaping so an entity is never split.
       const cut =
         text.length > MAX_QUOTED_COMMENT_LENGTH

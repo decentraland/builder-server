@@ -54,10 +54,7 @@ jest.mock('./validationQueue', () => ({
   ...jest.requireActual('./validationQueue'),
   requestValidation: jest.fn(),
 }))
-jest.mock('./slack', () => ({
-  ...jest.requireActual('./slack'),
-  notifyCurationSlack: jest.fn(),
-}))
+jest.mock('./slackThreads')
 jest.mock('./notifications')
 jest.mock('./collectionLock')
 

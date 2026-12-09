@@ -1,6 +1,11 @@
 import fetch from 'node-fetch'
 import { env } from 'decentraland-commons'
-import { escapeSlackText, sendSlackMessage } from './client'
+import {
+  addReaction,
+  escapeSlackText,
+  postSlackMessage,
+  removeReaction,
+} from './client'
 
 jest.mock('node-fetch')
 jest.mock('decentraland-commons', () => ({
@@ -39,8 +44,10 @@ describe('when sending a Slack message', () => {
       mockEnvGet.mockReturnValue('')
     })
 
-    it('should not call Slack and resolve to false', async () => {
-      await expect(sendSlackMessage(message)).resolves.toBe(false)
+    it('should not call Slack and answer that it was not posted', async () => {
+      await expect(postSlackMessage(message)).resolves.toEqual(
+        expect.objectContaining({ ok: false })
+      )
       expect(mockFetch).not.toHaveBeenCalled()
     })
   })
@@ -54,11 +61,19 @@ describe('when sending a Slack message', () => {
 
     describe('and Slack accepts the message', () => {
       beforeEach(() => {
-        mockSlackResponse({ ok: true })
+        mockSlackResponse({
+          ok: true,
+          channel: 'C0123456789',
+          ts: '1765000000.000100',
+        })
       })
 
-      it('should post the message with the bot token, without link previews, and resolve to true', async () => {
-        await expect(sendSlackMessage(message)).resolves.toBe(true)
+      it('should post the message with the bot token, without link previews, and resolve to where it landed', async () => {
+        await expect(postSlackMessage(message)).resolves.toEqual({
+          ok: true,
+          channel: 'C0123456789',
+          ts: '1765000000.000100',
+        })
         expect(mockFetch).toHaveBeenCalledWith(
           'https://slack.com/api/chat.postMessage',
           expect.objectContaining({
@@ -81,8 +96,39 @@ describe('when sending a Slack message', () => {
         mockSlackResponse({ ok: false, error: 'not_in_channel' })
       })
 
-      it('should resolve to false without throwing', async () => {
-        await expect(sendSlackMessage(message)).resolves.toBe(false)
+      it('should answer that it was not posted without throwing', async () => {
+        await expect(postSlackMessage(message)).resolves.toEqual(
+          expect.objectContaining({ ok: false })
+        )
+      })
+    })
+
+    describe('and the message is a reply in a thread', () => {
+      beforeEach(() => {
+        mockSlackResponse({
+          ok: true,
+          channel: 'C0123456789',
+          ts: '1765000000.000200',
+        })
+      })
+
+      it('should post it with the thread ts', async () => {
+        await postSlackMessage({ ...message, thread_ts: '1765000000.000100' })
+        expect(JSON.parse(String(mockFetch.mock.calls[0][1]?.body))).toEqual(
+          expect.objectContaining({ thread_ts: '1765000000.000100' })
+        )
+      })
+    })
+
+    describe('and the thread it replies in is gone', () => {
+      beforeEach(() => {
+        mockSlackResponse({ ok: false, error: 'thread_not_found' })
+      })
+
+      it("should answer Slack's error code", async () => {
+        await expect(
+          postSlackMessage({ ...message, thread_ts: '1765000000.000100' })
+        ).resolves.toEqual({ ok: false, error: 'thread_not_found' })
       })
     })
 
@@ -91,11 +137,13 @@ describe('when sending a Slack message', () => {
         mockSlackResponse('<html>Bad Gateway</html>', 502)
       })
 
-      it('should resolve to false and log the HTTP status', async () => {
+      it('should answer that it was not posted and log the HTTP status', async () => {
         const stderr = jest
           .spyOn(process.stderr, 'write')
           .mockImplementation(() => true)
-        await expect(sendSlackMessage(message)).resolves.toBe(false)
+        await expect(postSlackMessage(message)).resolves.toEqual(
+          expect.objectContaining({ ok: false })
+        )
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining('502'))
       })
     })
@@ -105,8 +153,114 @@ describe('when sending a Slack message', () => {
         mockFetch.mockRejectedValueOnce(new Error('network down'))
       })
 
-      it('should resolve to false without throwing', async () => {
-        await expect(sendSlackMessage(message)).resolves.toBe(false)
+      it('should answer that it was not posted without throwing', async () => {
+        await expect(postSlackMessage(message)).resolves.toEqual(
+          expect.objectContaining({ ok: false })
+        )
+      })
+    })
+  })
+})
+
+describe('when reacting to a Slack message', () => {
+  const reaction = {
+    channel: 'C0123456789',
+    timestamp: '1765000000.000100',
+    name: 'eyes',
+  }
+
+  describe('and the bot token is not configured', () => {
+    beforeEach(() => {
+      mockEnvGet.mockReturnValue('')
+    })
+
+    it('should not call Slack and report it was not added', async () => {
+      await expect(addReaction(reaction)).resolves.toEqual({
+        ok: false,
+        error: 'not_configured',
+      })
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('and the bot token is configured', () => {
+    beforeEach(() => {
+      mockEnvGet.mockImplementation((key: string) =>
+        key === 'SLACK_BOT_TOKEN' ? 'xoxb-example123' : ''
+      )
+    })
+
+    describe('and Slack adds the reaction', () => {
+      beforeEach(() => {
+        mockSlackResponse({ ok: true })
+      })
+
+      it('should add it with reactions.add', async () => {
+        await expect(addReaction(reaction)).resolves.toEqual({ ok: true })
+        expect(mockFetch).toHaveBeenCalledWith(
+          'https://slack.com/api/reactions.add',
+          expect.objectContaining({ body: JSON.stringify(reaction) })
+        )
+      })
+    })
+
+    describe('and the reaction was already there', () => {
+      beforeEach(() => {
+        mockSlackResponse({ ok: false, error: 'already_reacted' })
+      })
+
+      it('should count it as added', async () => {
+        await expect(addReaction(reaction)).resolves.toEqual({ ok: true })
+      })
+    })
+
+    describe('and the message is gone', () => {
+      beforeEach(() => {
+        mockSlackResponse({ ok: false, error: 'message_not_found' })
+      })
+
+      it("should answer Slack's error code", async () => {
+        await expect(addReaction(reaction)).resolves.toEqual({
+          ok: false,
+          error: 'message_not_found',
+        })
+      })
+    })
+
+    describe('and the request fails', () => {
+      beforeEach(() => {
+        mockFetch.mockRejectedValueOnce(new Error('network down'))
+      })
+
+      it('should report it without throwing', async () => {
+        await expect(addReaction(reaction)).resolves.toEqual({
+          ok: false,
+          error: 'request_failed',
+        })
+      })
+    })
+
+    describe('and Slack removes the reaction', () => {
+      beforeEach(() => {
+        mockSlackResponse({ ok: true })
+      })
+
+      it('should remove it with reactions.remove', async () => {
+        await expect(removeReaction(reaction)).resolves.toEqual({ ok: true })
+        expect(mockFetch).toHaveBeenCalledWith(
+          'https://slack.com/api/reactions.remove',
+          expect.objectContaining({ body: JSON.stringify(reaction) })
+        )
+      })
+    })
+
+    describe('and the reaction to remove was not there', () => {
+      beforeEach(() => {
+        mockSlackResponse({ ok: false, error: 'no_reaction' })
+      })
+
+      it('should count it as removed', async () => {
+        await expect(removeReaction(reaction)).resolves.toEqual({ ok: true })
       })
     })
   })

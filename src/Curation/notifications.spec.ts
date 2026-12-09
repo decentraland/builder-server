@@ -1,4 +1,5 @@
 import { env } from 'decentraland-commons'
+import { CollectionAttributes } from '../Collection/Collection.types'
 import {
   dbCollectionMock,
   dbTPCollectionMock,
@@ -6,21 +7,20 @@ import {
 import { Collection } from '../Collection/Collection.model'
 import { isCommitteeMember } from '../Committee/utils'
 import { peerAPI } from '../ethereum/api/peer'
-import { sendSlackMessage } from '../Slack'
 import { CurationStatus } from './Curation.types'
 import { curationNotifications } from './notifications'
+import { postToCurationThread } from './slackThreads'
 
-jest.mock('../Slack', () => ({
-  ...jest.requireActual('../Slack'),
-  sendSlackMessage: jest.fn(),
-}))
+jest.mock('./slackThreads')
 jest.mock('../Collection/Collection.model')
 jest.mock('../Committee/utils')
 jest.mock('../ethereum/api/peer')
 
-const mockSend = sendSlackMessage as jest.MockedFunction<
-  typeof sendSlackMessage
+const mockPost = postToCurationThread as jest.MockedFunction<
+  typeof postToCurationThread
 >
+// What reached the thread: the text the notice built for the collection, and where it goes.
+const mockSend = jest.fn()
 const mockProfileName = peerAPI.getProfileName as jest.MockedFunction<
   typeof peerAPI.getProfileName
 >
@@ -61,26 +61,18 @@ beforeEach(() => {
   mockProfileName.mockResolvedValue(undefined)
   mockFindOne.mockResolvedValue(dbCollectionMock)
   mockIsCommitteeMember.mockResolvedValue(false)
+  mockPost.mockImplementation(async (collectionId, buildText, placement) => {
+    const collection: CollectionAttributes = await mockFindOne(collectionId)
+    const text = await buildText(collection)
+    if (text) {
+      mockSend({ text, placement: placement ?? 'reply' })
+    }
+  })
 })
 
 afterEach(() => {
   jest.restoreAllMocks()
   jest.resetAllMocks()
-})
-
-describe('when the curation channel is not configured', () => {
-  beforeEach(() => {
-    mockEnvGet.mockImplementation(() => '')
-  })
-
-  it('should not send anything', async () => {
-    await curationNotifications.collectionPublished(
-      dbCollectionMock.id,
-      3,
-      creator
-    )
-    expect(mockSend).not.toHaveBeenCalled()
-  })
 })
 
 describe('when a standard collection is published', () => {
@@ -93,7 +85,7 @@ describe('when a standard collection is published', () => {
     )
 
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ channel: 'curators-committee' })
+      expect.objectContaining({ placement: 'newThread' })
     )
     expect(sentText()).toBe(
       `🎨 New collection ready for review: <https://decentraland.org/create/collections/editor?collection=${
@@ -188,6 +180,27 @@ describe('when a review is requested', () => {
           creatorLink('0x1111...1111')
         )} after a rejection\\.$`
       )
+    )
+  })
+  it('should start a new review thread when the previous request was approved', async () => {
+    await curationNotifications.reviewRequested(
+      dbCollectionMock.id,
+      CurationStatus.APPROVED,
+      creator
+    )
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ placement: 'newThread' })
+    )
+  })
+
+  it('should reply in the same review thread when the previous request was rejected', async () => {
+    await curationNotifications.reviewRequested(
+      dbCollectionMock.id,
+      CurationStatus.REJECTED,
+      creator
+    )
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ placement: 'reply' })
     )
   })
 })
@@ -351,20 +364,29 @@ describe('when a creator comments on a review', () => {
       new RegExp(
         `^💬 New comment on <.*> by ${escapeRegExp(
           creatorLink('0x1111...1111')
-        )}: Is the hat fine now\\?$`
+        )}:\n> Is the hat fine now\\?$`
       )
     )
   })
 
-  it('should put the message on one line and escape its markup', async () => {
+  it('should quote every line of the message and escape its markup', async () => {
     await curationNotifications.commentPosted(
       dbCollectionMock.id,
       creator,
       'First line\n<!channel> second & last'
     )
     expect(sentText()).toMatch(
-      /: First line &lt;!channel&gt; second &amp; last$/
+      /:\n> First line\n> &lt;!channel&gt; second &amp; last$/
     )
+  })
+
+  it('should keep at most one blank line between paragraphs', async () => {
+    await curationNotifications.commentPosted(
+      dbCollectionMock.id,
+      creator,
+      'First\n\n\n\n\nSecond'
+    )
+    expect(sentText()).toMatch(/:\n> First\n> \n> Second$/)
   })
 
   it('should cut a long message', async () => {
@@ -373,39 +395,7 @@ describe('when a creator comments on a review', () => {
       creator,
       'a'.repeat(2000)
     )
-    expect(sentText()).toMatch(new RegExp(`: a{300}…$`))
-  })
-})
-
-describe('when the collection does not exist', () => {
-  beforeEach(() => {
-    mockFindOne.mockResolvedValue(undefined)
-  })
-
-  it('should not send anything', async () => {
-    await curationNotifications.reviewRequested(
-      dbCollectionMock.id,
-      undefined,
-      creator
-    )
-    expect(mockSend).not.toHaveBeenCalled()
-  })
-})
-
-describe('when building the message fails', () => {
-  beforeEach(() => {
-    mockProfileName.mockRejectedValueOnce(new Error('boom'))
-  })
-
-  it('should not throw', async () => {
-    await expect(
-      curationNotifications.verdictGiven(
-        dbCollectionMock.id,
-        CurationStatus.APPROVED,
-        curator
-      )
-    ).resolves.toBeUndefined()
-    expect(mockSend).not.toHaveBeenCalled()
+    expect(sentText()).toMatch(new RegExp(`:\n> a{300}…$`))
   })
 })
 

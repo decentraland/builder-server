@@ -35,7 +35,12 @@ import {
   requestValidation as publishValidationRequest,
   ValidationTooLargeError,
 } from './validationQueue'
-import { escapeSlackText, notifyCurationSlack, toOneLine } from './slack'
+import { escapeSlackText, toOneLine } from './slack'
+import {
+  getValidationThread,
+  notifyCurationSlack,
+  syncCurationThread,
+} from './slackThreads'
 import { withCollectionLock } from './collectionLock'
 import {
   MAX_VALIDATION_ITEMS,
@@ -46,6 +51,7 @@ import {
   ValidationManifestItem,
   ValidationResult,
   ValidationTrigger,
+  VALIDATOR_REVIEWER,
 } from './AutoCuration.types'
 import {
   AppealAlreadyOpenError,
@@ -71,7 +77,6 @@ export const STALE_VALIDATION_MS = 2 * 60 * 60 * 1000
 export const SWEEP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000
 // Each re-send renders the whole collection again.
 export const MAX_SWEEP_RESENDS = 3
-export const VALIDATOR_REVIEWER = 'validator'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 // Runs the server starts on its own: they are not held against the creator's daily limit.
@@ -88,6 +93,9 @@ const VERDICT_EVENT_TYPE_BY_VERDICT: Record<
 
 const logger = createConsoleLogComponent().getLogger('AutoCuration')
 let warnedMissingTopic = false
+
+/** A line for the curators' channel, posted in the collection's review thread. */
+type CurationNotice = { collectionId: string; text: string }
 
 /** A run whose start is recorded; its request is sent to the validator once the collection lock is released. */
 type StartedValidation = {
@@ -478,6 +486,10 @@ export class AutoCurationService {
       this.doHandleValidationResult(collectionId, result)
     )
     await sendNotices(notices)
+    // A rejection has no notice of its own (the validator's run summary says it in the thread); a notice syncs by itself.
+    if (!notices.some((notice) => notice.collectionId === collectionId)) {
+      void syncCurationThread(collectionId)
+    }
   }
 
   async getEvents(
@@ -568,7 +580,7 @@ export class AutoCurationService {
         })
         await this.sendValidation(started)
         if (giveUpNotice) {
-          await notifyCurationSlack(giveUpNotice)
+          await notifyCurationSlack(collection.id, giveUpNotice)
         }
       } catch (error) {
         logger.error(
@@ -787,7 +799,10 @@ export class AutoCurationService {
     collectionId: string,
     ethAddress: string,
     note: string
-  ): Promise<{ curation: CollectionCurationAttributes; notices: string[] }> {
+  ): Promise<{
+    curation: CollectionCurationAttributes
+    notices: CurationNotice[]
+  }> {
     const latestEvent = await CollectionEvent.findLatestByCollectionId(
       collectionId
     )
@@ -828,15 +843,15 @@ export class AutoCurationService {
       collectionId
     )}.${quotedNote}`
 
-    return { curation, notices: [notice] }
+    return { curation, notices: [{ collectionId, text: notice }] }
   }
 
   /** Applies a validator callback. Results for anything but the latest validation, or already recorded, are ignored. */
   private async doHandleValidationResult(
     collectionId: string,
     result: ValidationResult
-  ): Promise<string[]> {
-    const notices: string[] = []
+  ): Promise<CurationNotice[]> {
+    const notices: CurationNotice[] = []
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED
@@ -929,8 +944,9 @@ export class AutoCurationService {
         if (decidedByCurator) {
           break
         }
-        notices.push(
-          stale
+        notices.push({
+          collectionId,
+          text: stale
             ? `Automated review passed for collection ${describeCollection(
                 collection,
                 collectionId
@@ -938,8 +954,8 @@ export class AutoCurationService {
             : `Automated review passed for collection ${describeCollection(
                 collection,
                 collectionId
-              )}. It is ready for a curator approval.`
-        )
+              )}. It is ready for a curator approval.`,
+        })
         break
       }
       case 'rejected': {
@@ -973,16 +989,17 @@ export class AutoCurationService {
           if (!handedOff) {
             break
           }
-          notices.push(
-            `Collection ${describeCollection(
+          notices.push({
+            collectionId,
+            text: `Collection ${describeCollection(
               collection,
               collectionId
             )} needs a curator review: the validator cannot check ${
               unsupportedItems.length
             } item(s) (${unsupportedItems
               .map((item) => item.itemId)
-              .join(', ')}).`
-          )
+              .join(', ')}).`,
+          })
           break
         }
         // Only an explicitly retryable error is left for the sweep; anything else would be re-sent forever.
@@ -1002,14 +1019,15 @@ export class AutoCurationService {
           if (!handedOff) {
             break
           }
-          notices.push(
-            `Collection ${describeCollection(
+          notices.push({
+            collectionId,
+            text: `Collection ${describeCollection(
               collection,
               collectionId
             )} needs a curator review: the validator could not validate it (validation ${
               result.validationId
-            }).`
-          )
+            }).`,
+          })
           break
         }
         const recorded = await CollectionEvent.recordOnce({
@@ -1019,14 +1037,15 @@ export class AutoCurationService {
         if (!recorded) {
           break
         }
-        notices.push(
-          `Automated review failed for collection ${describeCollection(
+        notices.push({
+          collectionId,
+          text: `Automated review failed for collection ${describeCollection(
             collection,
             collectionId
           )} (validation ${
             result.validationId
-          }). It will be re-sent automatically.`
-        )
+          }). It will be re-sent automatically.`,
+        })
         break
       }
     }
@@ -1161,7 +1180,9 @@ export class AutoCurationService {
           return
         }
         await publishValidationRequest(
-          await this.buildManifest(validationId, collection, items)
+          await withSlackThread(
+            await this.buildManifest(validationId, collection, items)
+          )
         )
       } catch (error) {
         logger.error(
@@ -1198,7 +1219,19 @@ export class AutoCurationService {
     if (!started) {
       return
     }
-    const { collection, manifest, tooManyItems } = started
+    try {
+      await this.doSendValidation(started)
+    } finally {
+      // Not awaited: Slack must not slow the creator's request down.
+      void syncCurationThread(started.collection.id)
+    }
+  }
+
+  private async doSendValidation({
+    collection,
+    manifest,
+    tooManyItems,
+  }: StartedValidation): Promise<void> {
     if (tooManyItems !== undefined) {
       await this.handOffTooLarge(collection, manifest.validationId, {
         itemCount: tooManyItems,
@@ -1206,7 +1239,7 @@ export class AutoCurationService {
       return
     }
     try {
-      await publishValidationRequest(manifest)
+      await publishValidationRequest(await withSlackThread(manifest))
     } catch (error) {
       if (error instanceof ValidationTooLargeError) {
         await this.handOffTooLarge(collection, manifest.validationId, error)
@@ -1565,10 +1598,18 @@ export class AutoCurationService {
   }
 }
 
-async function sendNotices(notices: string[]): Promise<void> {
-  for (const notice of notices) {
-    await notifyCurationSlack(notice)
+async function sendNotices(notices: CurationNotice[]): Promise<void> {
+  for (const { collectionId, text } of notices) {
+    await notifyCurationSlack(collectionId, text)
   }
+}
+
+/** The validator job posts its run in the collection's review thread, when there is one. */
+async function withSlackThread(
+  manifest: ValidationManifest
+): Promise<ValidationManifest> {
+  const slack = await getValidationThread(manifest.collectionId)
+  return slack ? { ...manifest, slack } : manifest
 }
 
 function describeCollection(

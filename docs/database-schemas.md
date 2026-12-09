@@ -14,6 +14,7 @@ erDiagram
     collections ||--o{ items : "contains"
     collections ||--o{ collection_curations : "has"
     collections ||--o{ collection_events : "logs"
+    collections ||--o{ collection_slack_threads : "discussed_in"
     collections ||--o| slot_usage_cheques : "uses"
 
     items ||--o{ item_curations : "has"
@@ -154,6 +155,15 @@ erDiagram
         TIMESTAMP created_at
     }
 
+    collection_slack_threads {
+        UUID id PK
+        UUID collection_id FK
+        TEXT channel_id
+        TEXT ts
+        TEXT_ARRAY reactions
+        TIMESTAMP created_at
+    }
+
     item_curations {
         UUID id PK
         UUID item_id FK
@@ -233,12 +243,13 @@ The database contains the following main tables:
 6. **`items`** - Individual wearables and emotes within collections
 7. **`collection_curations`** - Curation status for collections
 8. **`collection_events`** - Review timeline of collections
-9. **`item_curations`** - Curation status for individual items
-10. **`asset_packs`** - Asset pack definitions
-11. **`assets`** - Individual 3D assets within packs
-12. **`deployments`** - Scene deployment tracking
-13. **`virtual_third_parties`** - Third-party provider definitions
-14. **`slot_usage_cheques`** - Third-party slot usage records
+9. **`collection_slack_threads`** - The curators' Slack thread of each review
+10. **`item_curations`** - Curation status for individual items
+11. **`asset_packs`** - Asset pack definitions
+12. **`assets`** - Individual 3D assets within packs
+13. **`deployments`** - Scene deployment tracking
+14. **`virtual_third_parties`** - Third-party provider definitions
+15. **`slot_usage_cheques`** - Third-party slot usage records
 
 ---
 
@@ -535,6 +546,34 @@ Append-only review timeline of a collection. Rows are never updated or deleted b
 - **Edits under review**: every sweep, a standard collection whose latest curation is pending and whose review stands at a `review.automated_passed` (no later start, error, hand-off, decision or appeal; assignments and comments don't count) gets an `edit` run of the on-chain items whose stored hash differs from the one a run last judged, up to 5 a UTC day; a run the server started (`edit` or a `sweep` re-send) never blocks a creator's own request
 - **Unchanged resubmission**: a creator's request after a rejection that changes nothing since the last run records `review.appeal_requested` instead of a new run
 - **Verdict rows**: a `rejected` verdict lands on the pending `collection_curations` row (`reviewed_by = 'validator'`), or opens a rejected one when the collection has no request (legacy Builder publishes); a row a curator already decided is left alone. A `passed` verdict whose items changed while it ran carries `staleItemIds`
+
+---
+
+## Table: `collection_slack_threads`
+
+One row per review thread in the curators' Slack channel (`SLACK_CURATION_CHANNEL`). A collection's current thread is its newest row.
+
+### Columns
+
+| Column          | Type      | Nullable | Description                                           |
+| --------------- | --------- | -------- | ----------------------------------------------------- |
+| `id`            | UUID      | NOT NULL | **Primary Key**. Thread identifier                    |
+| `collection_id` | UUID      | NOT NULL | **Foreign Key** to collections (cascade delete)       |
+| `channel_id`    | TEXT      | NOT NULL | Slack channel id (`C…`) the root was posted in        |
+| `ts`            | TEXT      | NOT NULL | The root message's ts, Slack's thread id              |
+| `reactions`     | TEXT[]    | NOT NULL | Emoji names the bot set on the root, defaults to `{}` |
+| `created_at`    | TIMESTAMP | NOT NULL | Creation timestamp, defaults to `now()`               |
+
+### Indexes
+
+- **Primary Key**: `id`
+- `collection_slack_threads_collection_created_idx` on (`collection_id`, `created_at DESC`): the current thread
+
+### Business Rules
+
+- **New thread**: the publish notice is the root of the first thread (each Third Party batch starts its own); changes submitted on an approved collection start a new one. Every other notice, a re-request after a rejection included, replies in the current thread, which is started with a short root when there is none (collections published before threads existed), its root is gone (the row is deleted), or it is in another channel than the configured one
+- **Validator**: the `collection-validation-requested` message carries `slack: { channel, threadTs }` of the current thread, so the validator job posts its run there
+- **Reactions**: recomputed from the latest curation and the latest automated run after every notice, start and verdict, and diffed against `reactions`. Curator: `review-pls` (a custom workspace emoji) while waiting for one and no automated run is in progress, `eyes` assigned, `white_check_mark` approved, `x` rejected by a curator. Automated: `hourglass_flowing_sand` running, `large_green_circle` passed, `large_yellow_circle` passed with warnings, `red_circle` rejected, `white_circle` could not judge. A Third Party collection's curator state is its items' latest curations (pending while any waits, rejected once none waits and any was rejected, approved otherwise) with the assignee of its collection request, and its threads also follow every item curation change
 
 ---
 

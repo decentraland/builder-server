@@ -11,32 +11,24 @@ const collectionLocks = new Map<string, Promise<unknown>>()
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-export type CollectionLockOptions = {
-  /** A flow that must not wait behind the others takes its own namespace. */
-  namespace?: number
-  attempts?: number
-}
-
 async function withAdvisoryLock<T>(
   collectionId: string,
-  task: () => Promise<T>,
-  namespace: number,
-  attempts: number
+  task: () => Promise<T>
 ): Promise<T> {
   // Every query shares one connection, so a blocking pg_advisory_lock would stall the whole process: poll instead.
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
     const [
       lock,
     ] = (await db.query(
       'SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked',
-      [namespace, collectionId]
+      [LOCK_NAMESPACE, collectionId]
     )) as { locked: boolean }[]
     if (lock?.locked) {
       try {
         return await task()
       } finally {
         await db.query('SELECT pg_advisory_unlock($1, hashtext($2))', [
-          namespace,
+          LOCK_NAMESPACE,
           collectionId,
         ])
       }
@@ -52,23 +44,18 @@ async function withAdvisoryLock<T>(
  */
 export async function withCollectionLock<T>(
   collectionId: string,
-  task: () => Promise<T>,
-  {
-    namespace = LOCK_NAMESPACE,
-    attempts = LOCK_ATTEMPTS,
-  }: CollectionLockOptions = {}
+  task: () => Promise<T>
 ): Promise<T> {
-  const key = `${namespace}:${collectionId}`
-  const previous = collectionLocks.get(key) ?? Promise.resolve()
+  const previous = collectionLocks.get(collectionId) ?? Promise.resolve()
   const current = previous
     .catch(() => undefined)
-    .then(() => withAdvisoryLock(collectionId, task, namespace, attempts))
-  collectionLocks.set(key, current)
+    .then(() => withAdvisoryLock(collectionId, task))
+  collectionLocks.set(collectionId, current)
   try {
     return await current
   } finally {
-    if (collectionLocks.get(key) === current) {
-      collectionLocks.delete(key)
+    if (collectionLocks.get(collectionId) === current) {
+      collectionLocks.delete(collectionId)
     }
   }
 }

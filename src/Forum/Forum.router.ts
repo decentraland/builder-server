@@ -24,11 +24,6 @@ import { CollectionBusyError } from '../Curation/AutoCuration.errors'
 import { ForumService } from './Forum.service'
 import { shortenAddress } from './utils'
 
-// Apart from the lock the review flows take, so a slow forum never holds them back.
-const FORUM_LOCK_NAMESPACE = 20261211
-// The forum gets 10 seconds per request: a second caller waits a creation out and is answered with its link.
-const FORUM_LOCK_ATTEMPTS = 300
-
 export class ForumRouter extends Router {
   public service = new ForumService()
   public collectionService = new CollectionService()
@@ -95,10 +90,9 @@ export class ForumRouter extends Router {
 
     try {
       // Two callers that both saw no link would each open a topic: the link is read again once the lock is held.
-      return await withCollectionLock(
-        collectionId,
-        () => this.createPost(collectionId),
-        { namespace: FORUM_LOCK_NAMESPACE, attempts: FORUM_LOCK_ATTEMPTS }
+      // Its own lock key: forum calls take seconds and must not hold the collection's curation writes.
+      return await withCollectionLock(`forum-post:${collectionId}`, () =>
+        this.createPost(collectionId)
       )
     } catch (error) {
       if (error instanceof CollectionBusyError) {

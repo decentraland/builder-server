@@ -115,6 +115,139 @@ describe('when creating a forum post', () => {
   })
 })
 
+describe('when the forum cannot be reached', () => {
+  let post: Pick<ForumPost, 'title' | 'raw'>
+
+  const created = {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    text: async () =>
+      JSON.stringify({ id: 1, topic_id: 2, topic_slug: 'a-title' }),
+  } as Response
+
+  const failWith = (reason: string, code: string, failedUrl?: string) => (
+    url: unknown
+  ) =>
+    Promise.reject(
+      Object.assign(
+        new Error(`request to ${failedUrl ?? url} failed, reason: ${reason}`),
+        { type: 'system', code }
+      )
+    )
+
+  beforeEach(() => {
+    jest.spyOn(global, 'setTimeout').mockImplementation(((
+      callback: () => void
+    ) => {
+      callback()
+      return 0
+    }) as typeof setTimeout)
+    post = { title: 'A title', raw: 'The body' }
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+    jest.resetAllMocks()
+  })
+
+  describe.each([
+    ['no address of the forum accepts the connection', '', 'ETIMEDOUT'],
+    [
+      'the forum refuses the connection',
+      'connect ECONNREFUSED 127.0.0.1:443',
+      'ECONNREFUSED',
+    ],
+    [
+      'the forum host does not resolve',
+      'getaddrinfo ENOTFOUND forum',
+      'ENOTFOUND',
+    ],
+  ])('and %s', (_, reason, code) => {
+    describe('and a later attempt succeeds', () => {
+      beforeEach(() => {
+        mockFetch
+          .mockImplementationOnce(failWith(reason, code))
+          .mockResolvedValueOnce(created)
+      })
+
+      it('should resolve with the created post', async () => {
+        await expect(createPost(post)).resolves.toEqual({
+          id: 1,
+          link: expect.stringContaining('/t/a-title/2'),
+        })
+        expect(mockFetch).toHaveBeenCalledTimes(2)
+      })
+    })
+
+    describe('and every attempt fails', () => {
+      beforeEach(() => {
+        mockFetch.mockImplementation(failWith(reason, code))
+      })
+
+      it('should reject after three attempts with the error code in the message', async () => {
+        await expect(createPost(post)).rejects.toThrow(code)
+        expect(mockFetch).toHaveBeenCalledTimes(3)
+      })
+    })
+  })
+
+  describe('and the connection drops after the request was sent', () => {
+    beforeEach(() => {
+      mockFetch
+        .mockImplementationOnce(failWith('read ECONNRESET', 'ECONNRESET'))
+        .mockResolvedValueOnce(created)
+    })
+
+    it('should reject without sending the post a second time', async () => {
+      await expect(createPost(post)).rejects.toThrow('ECONNRESET')
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('and the forum answers with a redirect whose target refuses the connection', () => {
+    beforeEach(() => {
+      mockFetch
+        .mockImplementationOnce(
+          failWith(
+            'connect ECONNREFUSED 127.0.0.1:443',
+            'ECONNREFUSED',
+            'https://elsewhere.example/posts.json'
+          )
+        )
+        .mockResolvedValueOnce(created)
+    })
+
+    it('should reject without sending the post a second time', async () => {
+      await expect(createPost(post)).rejects.toThrow('ECONNREFUSED')
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('and the request times out', () => {
+    beforeEach(() => {
+      mockFetch
+        .mockRejectedValueOnce(
+          Object.assign(new Error('network timeout'), {
+            type: 'request-timeout',
+          })
+        )
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          text: async () =>
+            JSON.stringify({ id: 1, topic_id: 2, topic_slug: 'a-title' }),
+        } as Response)
+    })
+
+    it('should reject without sending the post a second time', async () => {
+      await expect(createPost(post)).rejects.toThrow('network timeout')
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
 describe('when creating an assignee event post', () => {
   afterEach(() => {
     jest.resetAllMocks()

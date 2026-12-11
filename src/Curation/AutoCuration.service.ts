@@ -983,7 +983,8 @@ export class AutoCurationService {
               reason: UNSUPPORTED_ITEMS_REASON,
               validationId: result.validationId,
               rulesVersion: result.rulesVersion,
-              items: unsupportedItems,
+              // The whole result: the curator also reads what the validator found in the items it did judge.
+              items: result.items,
             },
           })
           if (!handedOff) {

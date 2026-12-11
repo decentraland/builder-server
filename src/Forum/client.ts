@@ -1,4 +1,4 @@
-import fetch, { Response } from 'node-fetch'
+import fetch, { RequestInit, Response } from 'node-fetch'
 import { env } from 'decentraland-commons'
 import { DuplicatedForumPostTitleError } from './Forum.errors'
 import {
@@ -14,6 +14,40 @@ const FORUM_API_USERNAME = env.get('FORUM_API_USERNAME', '')
 const FORUM_CATEGORY = env.get('FORUM_CATEGORY')
 const FORUM_REQUEST_TIMEOUT_MS = 10000
 const DUPLICATED_TITLE_ERROR = 'Title has already been used'
+const FORUM_CONNECT_RETRIES = 2
+const FORUM_CONNECT_RETRY_DELAY_MS = 500
+// Failures raised before a connection exists, so the forum never received the request and a retry cannot duplicate it:
+// a refused or timed out `connect`, a DNS failure, or a dual-stack attempt, which rejects with an empty reason.
+// Request timeouts, resets and read errors are left out: the forum may have processed those.
+const CONNECT_FAILURE = /reason: ($|connect |getaddrinfo )/
+
+type SystemFetchError = Error & { type?: string; code?: string }
+
+const isConnectError = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error as SystemFetchError).type === 'system' &&
+  CONNECT_FAILURE.test(error.message)
+
+async function fetchForum(url: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, init)
+    } catch (error) {
+      if (isConnectError(error) && attempt < FORUM_CONNECT_RETRIES) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, FORUM_CONNECT_RETRY_DELAY_MS * (attempt + 1))
+        )
+        continue
+      }
+      // The code is the only clue left when the reason is empty.
+      const code = (error as SystemFetchError | undefined)?.code
+      if (error instanceof Error && code && !error.message.includes(code)) {
+        error.message = `${error.message} (${code})`
+      }
+      throw error
+    }
+  }
+}
 
 const postLink = ({ topic_slug, topic_id }: CreateSuccess) =>
   `${FORUM_URL}/t/${topic_slug}/${topic_id}`
@@ -39,7 +73,7 @@ export async function createPost(
     category: FORUM_CATEGORY,
   }
 
-  const response: Response = await fetch(`${FORUM_URL}/posts.json`, {
+  const response: Response = await fetchForum(`${FORUM_URL}/posts.json`, {
     timeout: FORUM_REQUEST_TIMEOUT_MS,
     headers: {
       'Api-Key': FORUM_API_KEY,
@@ -70,7 +104,7 @@ export async function createAssigneeEventPost(
   topicId: number,
   raw: string
 ): Promise<void> {
-  const response: Response = await fetch(`${FORUM_URL}/posts.json`, {
+  const response: Response = await fetchForum(`${FORUM_URL}/posts.json`, {
     timeout: FORUM_REQUEST_TIMEOUT_MS,
     headers: {
       'Api-Key': FORUM_API_KEY,
@@ -94,7 +128,7 @@ export async function createAssigneeEventPost(
 export async function getPost(
   id: number
 ): Promise<Pick<ForumPost, 'raw' | 'topic_id'>> {
-  const response: Response = await fetch(`${FORUM_URL}/posts/${id}.json`, {
+  const response: Response = await fetchForum(`${FORUM_URL}/posts/${id}.json`, {
     timeout: FORUM_REQUEST_TIMEOUT_MS,
     headers: {
       'Api-Key': FORUM_API_KEY,
@@ -118,7 +152,7 @@ export async function updatePost(
   id: number,
   rawPost: ForumPost['raw']
 ): Promise<UpsertPostResult> {
-  const response: Response = await fetch(`${FORUM_URL}/posts/${id}.json`, {
+  const response: Response = await fetchForum(`${FORUM_URL}/posts/${id}.json`, {
     timeout: FORUM_REQUEST_TIMEOUT_MS,
     headers: {
       'Api-Key': FORUM_API_KEY,

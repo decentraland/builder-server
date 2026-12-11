@@ -115,6 +115,100 @@ describe('when creating a forum post', () => {
   })
 })
 
+describe('when the forum cannot be reached', () => {
+  let post: Pick<ForumPost, 'title' | 'raw'>
+  let connectError: Error
+
+  beforeEach(() => {
+    jest.spyOn(global, 'setTimeout').mockImplementation(((
+      callback: () => void
+    ) => {
+      callback()
+      return 0
+    }) as typeof setTimeout)
+    post = { title: 'A title', raw: 'The body' }
+    connectError = Object.assign(
+      new Error('request to https://forum/posts.json failed, reason: '),
+      { type: 'system', code: 'ETIMEDOUT' }
+    )
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+    jest.resetAllMocks()
+  })
+
+  describe('and a later connection attempt succeeds', () => {
+    beforeEach(() => {
+      mockFetch.mockRejectedValueOnce(connectError).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({ id: 1, topic_id: 2, topic_slug: 'a-title' }),
+      } as Response)
+    })
+
+    it('should resolve with the created post', async () => {
+      await expect(createPost(post)).resolves.toEqual({
+        id: 1,
+        link: expect.stringContaining('/t/a-title/2'),
+      })
+    })
+  })
+
+  describe('and every connection attempt fails', () => {
+    beforeEach(() => {
+      mockFetch.mockRejectedValue(connectError)
+    })
+
+    it('should reject with the error code in the message', async () => {
+      await expect(createPost(post)).rejects.toThrow('ETIMEDOUT')
+    })
+  })
+
+  describe('and the connection drops after the request was sent', () => {
+    beforeEach(() => {
+      mockFetch.mockRejectedValue(
+        Object.assign(
+          new Error(
+            'request to https://forum/posts.json failed, reason: read ECONNRESET'
+          ),
+          { type: 'system', code: 'ECONNRESET' }
+        )
+      )
+    })
+
+    it('should reject without sending the post a second time', async () => {
+      await expect(createPost(post)).rejects.toThrow('ECONNRESET')
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('and the request times out', () => {
+    beforeEach(() => {
+      mockFetch
+        .mockRejectedValueOnce(
+          Object.assign(new Error('network timeout'), {
+            type: 'request-timeout',
+          })
+        )
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          text: async () =>
+            JSON.stringify({ id: 1, topic_id: 2, topic_slug: 'a-title' }),
+        } as Response)
+    })
+
+    it('should reject without sending the post a second time', async () => {
+      await expect(createPost(post)).rejects.toThrow('network timeout')
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
 describe('when creating an assignee event post', () => {
   afterEach(() => {
     jest.resetAllMocks()

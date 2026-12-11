@@ -176,6 +176,7 @@ describe('when the forum cannot be reached', () => {
           id: 1,
           link: expect.stringContaining('/t/a-title/2'),
         })
+        expect(mockFetch).toHaveBeenCalledTimes(2)
       })
     })
 
@@ -184,8 +185,9 @@ describe('when the forum cannot be reached', () => {
         mockFetch.mockImplementation(failWith(reason, code))
       })
 
-      it('should reject with the error code in the message', async () => {
+      it('should reject after three attempts with the error code in the message', async () => {
         await expect(createPost(post)).rejects.toThrow(code)
+        expect(mockFetch).toHaveBeenCalledTimes(3)
       })
     })
   })

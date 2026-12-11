@@ -19,21 +19,27 @@ const FORUM_CONNECT_RETRY_DELAY_MS = 500
 // Failures raised before a connection exists, so the forum never received the request and a retry cannot duplicate it:
 // a refused or timed out `connect`, a DNS failure, or a dual-stack attempt, which rejects with an empty reason.
 // Request timeouts, resets and read errors are left out: the forum may have processed those.
-const CONNECT_FAILURE = /reason: ($|connect |getaddrinfo )/
+const CONNECT_FAILURE = /^ failed, reason: ($|connect |getaddrinfo )/
 
 type SystemFetchError = Error & { type?: string; code?: string }
 
-const isConnectError = (error: unknown): boolean =>
-  error instanceof Error &&
-  (error as SystemFetchError).type === 'system' &&
-  CONNECT_FAILURE.test(error.message)
+// The message must name the requested URL: a failure on a redirect's target means the forum already answered.
+const isConnectError = (error: unknown, url: string): boolean => {
+  const prefix = `request to ${url}`
+  return (
+    error instanceof Error &&
+    (error as SystemFetchError).type === 'system' &&
+    error.message.startsWith(prefix) &&
+    CONNECT_FAILURE.test(error.message.slice(prefix.length))
+  )
+}
 
 async function fetchForum(url: string, init: RequestInit): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fetch(url, init)
     } catch (error) {
-      if (isConnectError(error) && attempt < FORUM_CONNECT_RETRIES) {
+      if (isConnectError(error, url) && attempt < FORUM_CONNECT_RETRIES) {
         await new Promise((resolve) =>
           setTimeout(resolve, FORUM_CONNECT_RETRY_DELAY_MS * (attempt + 1))
         )

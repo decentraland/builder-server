@@ -117,7 +117,24 @@ describe('when creating a forum post', () => {
 
 describe('when the forum cannot be reached', () => {
   let post: Pick<ForumPost, 'title' | 'raw'>
-  let connectError: Error
+
+  const created = {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    text: async () =>
+      JSON.stringify({ id: 1, topic_id: 2, topic_slug: 'a-title' }),
+  } as Response
+
+  const failWith = (reason: string, code: string, failedUrl?: string) => (
+    url: unknown
+  ) =>
+    Promise.reject(
+      Object.assign(
+        new Error(`request to ${failedUrl ?? url} failed, reason: ${reason}`),
+        { type: 'system', code }
+      )
+    )
 
   beforeEach(() => {
     jest.spyOn(global, 'setTimeout').mockImplementation(((
@@ -127,10 +144,6 @@ describe('when the forum cannot be reached', () => {
       return 0
     }) as typeof setTimeout)
     post = { title: 'A title', raw: 'The body' }
-    connectError = Object.assign(
-      new Error('request to https://forum/posts.json failed, reason: '),
-      { type: 'system', code: 'ETIMEDOUT' }
-    )
   })
 
   afterEach(() => {
@@ -138,49 +151,73 @@ describe('when the forum cannot be reached', () => {
     jest.resetAllMocks()
   })
 
-  describe('and a later connection attempt succeeds', () => {
-    beforeEach(() => {
-      mockFetch.mockRejectedValueOnce(connectError).mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        text: async () =>
-          JSON.stringify({ id: 1, topic_id: 2, topic_slug: 'a-title' }),
-      } as Response)
-    })
+  describe.each([
+    ['no address of the forum accepts the connection', '', 'ETIMEDOUT'],
+    [
+      'the forum refuses the connection',
+      'connect ECONNREFUSED 127.0.0.1:443',
+      'ECONNREFUSED',
+    ],
+    [
+      'the forum host does not resolve',
+      'getaddrinfo ENOTFOUND forum',
+      'ENOTFOUND',
+    ],
+  ])('and %s', (_, reason, code) => {
+    describe('and a later attempt succeeds', () => {
+      beforeEach(() => {
+        mockFetch
+          .mockImplementationOnce(failWith(reason, code))
+          .mockResolvedValueOnce(created)
+      })
 
-    it('should resolve with the created post', async () => {
-      await expect(createPost(post)).resolves.toEqual({
-        id: 1,
-        link: expect.stringContaining('/t/a-title/2'),
+      it('should resolve with the created post', async () => {
+        await expect(createPost(post)).resolves.toEqual({
+          id: 1,
+          link: expect.stringContaining('/t/a-title/2'),
+        })
       })
     })
-  })
 
-  describe('and every connection attempt fails', () => {
-    beforeEach(() => {
-      mockFetch.mockRejectedValue(connectError)
-    })
+    describe('and every attempt fails', () => {
+      beforeEach(() => {
+        mockFetch.mockImplementation(failWith(reason, code))
+      })
 
-    it('should reject with the error code in the message', async () => {
-      await expect(createPost(post)).rejects.toThrow('ETIMEDOUT')
+      it('should reject with the error code in the message', async () => {
+        await expect(createPost(post)).rejects.toThrow(code)
+      })
     })
   })
 
   describe('and the connection drops after the request was sent', () => {
     beforeEach(() => {
-      mockFetch.mockRejectedValue(
-        Object.assign(
-          new Error(
-            'request to https://forum/posts.json failed, reason: read ECONNRESET'
-          ),
-          { type: 'system', code: 'ECONNRESET' }
-        )
-      )
+      mockFetch
+        .mockImplementationOnce(failWith('read ECONNRESET', 'ECONNRESET'))
+        .mockResolvedValueOnce(created)
     })
 
     it('should reject without sending the post a second time', async () => {
       await expect(createPost(post)).rejects.toThrow('ECONNRESET')
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('and the forum answers with a redirect whose target refuses the connection', () => {
+    beforeEach(() => {
+      mockFetch
+        .mockImplementationOnce(
+          failWith(
+            'connect ECONNREFUSED 127.0.0.1:443',
+            'ECONNREFUSED',
+            'https://elsewhere.example/posts.json'
+          )
+        )
+        .mockResolvedValueOnce(created)
+    })
+
+    it('should reject without sending the post a second time', async () => {
+      await expect(createPost(post)).rejects.toThrow('ECONNREFUSED')
       expect(mockFetch).toHaveBeenCalledTimes(1)
     })
   })

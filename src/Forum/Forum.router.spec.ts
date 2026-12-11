@@ -24,6 +24,8 @@ import { ItemCuration } from '../Curation/ItemCuration'
 import { Bridge } from '../ethereum/api/Bridge'
 import { peerAPI } from '../ethereum/api/peer'
 import { MAX_FORUM_ITEMS } from '../Item/utils'
+import { withCollectionLock } from '../Curation/collectionLock'
+import { CollectionBusyError } from '../Curation/AutoCuration.errors'
 import { createPost, getPost, updatePost } from './client'
 import { DuplicatedForumPostTitleError } from './Forum.errors'
 import { ForumPost } from './Forum.types'
@@ -42,6 +44,7 @@ jest.mock('../Curation/CollectionCuration/CollectionCuration.model')
 jest.mock('../Collection/Collection.model')
 jest.mock('../Item/Item.model')
 jest.mock('./client')
+jest.mock('../Curation/collectionLock')
 
 describe('Forum router', () => {
   let dbTPCollection: ThirdPartyCollectionAttributes
@@ -61,6 +64,9 @@ describe('Forum router', () => {
     jest
       .spyOn(CollectionService.prototype, 'isOwnedOrManagedBy')
       .mockResolvedValue(true)
+    ;(withCollectionLock as jest.Mock).mockImplementation(
+      (_: string, task: () => Promise<unknown>) => task()
+    )
   })
 
   afterEach(() => {
@@ -131,9 +137,7 @@ describe('Forum router', () => {
 
       describe('and the forum post is being created for the first time', () => {
         beforeEach(() => {
-          ;(Collection.findOne as jest.Mock).mockResolvedValueOnce(
-            dbTPCollection
-          )
+          ;(Collection.findOne as jest.Mock).mockResolvedValue(dbTPCollection)
           ;(createPost as jest.Mock).mockResolvedValueOnce({
             id: forumId,
             link: forumLink,
@@ -227,7 +231,7 @@ describe('Forum router', () => {
 
       describe('and the collection already has a forum id', () => {
         beforeEach(() => {
-          ;(Collection.findOne as jest.Mock).mockResolvedValueOnce({
+          ;(Collection.findOne as jest.Mock).mockResolvedValue({
             ...dbTPCollection,
             forum_id: 1,
           })
@@ -494,6 +498,63 @@ describe('Forum router', () => {
             .send({})
             .expect(409)
             .then(() => {
+              expect(createPost).not.toHaveBeenCalled()
+            })
+        })
+      })
+
+      describe('and another request created the forum post while this one waited for its turn', () => {
+        beforeEach(() => {
+          ;(CollectionService.prototype
+            .isDCLPublished as jest.Mock).mockResolvedValue(true)
+          ;(Collection.findOne as jest.Mock).mockResolvedValue(dbCollection)
+          ;(withCollectionLock as jest.Mock).mockImplementation(
+            (_: string, task: () => Promise<unknown>) => {
+              ;(Collection.findOne as jest.Mock).mockResolvedValue({
+                ...dbCollection,
+                forum_link: forumLink,
+              })
+              return task()
+            }
+          )
+        })
+
+        it('should respond with a 409 including the forum_link the other request saved and not post to the forum', () => {
+          return server
+            .post(buildURL(url))
+            .set(authHeaders)
+            .send({})
+            .expect(409)
+            .then((response) => {
+              expect(response.body.data).toEqual({
+                id: dbCollection.id,
+                forum_link: forumLink,
+              })
+              expect(createPost).not.toHaveBeenCalled()
+            })
+        })
+      })
+
+      describe('and another request is still creating the forum post', () => {
+        beforeEach(() => {
+          ;(CollectionService.prototype
+            .isDCLPublished as jest.Mock).mockResolvedValue(true)
+          ;(Collection.findOne as jest.Mock).mockResolvedValue(dbCollection)
+          ;(withCollectionLock as jest.Mock).mockRejectedValue(
+            new CollectionBusyError(dbCollection.id)
+          )
+        })
+
+        it('should respond with a 409 and not post to the forum', () => {
+          return server
+            .post(buildURL(url))
+            .set(authHeaders)
+            .send({})
+            .expect(409)
+            .then((response) => {
+              expect(response.body.error).toBe(
+                'The forum post is being created'
+              )
               expect(createPost).not.toHaveBeenCalled()
             })
         })

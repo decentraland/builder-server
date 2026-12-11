@@ -61,6 +61,27 @@ describe('when running a task under the collection lock', () => {
     })
   })
 
+  describe('and a flow with its own namespace still holds the collection', () => {
+    let release: () => void
+
+    beforeEach(() => {
+      mockQuery.mockResolvedValue([{ locked: true }])
+      void withCollectionLock(
+        collectionId,
+        () => new Promise<void>((resolve) => (release = resolve)),
+        { namespace: 1 }
+      )
+    })
+
+    afterEach(() => {
+      release()
+    })
+
+    it('should run the task without waiting for that flow', async () => {
+      await expect(withCollectionLock(collectionId, task)).resolves.toBe('done')
+    })
+  })
+
   describe('and another instance keeps the advisory lock', () => {
     beforeEach(() => {
       jest.useFakeTimers()

@@ -19,8 +19,15 @@ import { Bridge } from '../ethereum/api/Bridge'
 import { peerAPI } from '../ethereum/api/peer'
 import { OwnableModel } from '../Ownable'
 import { ExpressApp } from '../common/ExpressApp'
+import { withCollectionLock } from '../Curation/collectionLock'
+import { CollectionBusyError } from '../Curation/AutoCuration.errors'
 import { ForumService } from './Forum.service'
 import { shortenAddress } from './utils'
+
+// Apart from the lock the review flows take, so a slow forum never holds them back.
+const FORUM_LOCK_NAMESPACE = 20261211
+// The forum gets 10 seconds per request: a second caller waits a creation out and is answered with its link.
+const FORUM_LOCK_ATTEMPTS = 300
 
 export class ForumRouter extends Router {
   public service = new ForumService()
@@ -85,6 +92,38 @@ export class ForumRouter extends Router {
         STATUS_CODES.conflict
       )
     }
+
+    try {
+      // Two callers that both saw no link would each open a topic: the link is read again once the lock is held.
+      return await withCollectionLock(
+        collectionId,
+        () => this.createPost(collectionId),
+        { namespace: FORUM_LOCK_NAMESPACE, attempts: FORUM_LOCK_ATTEMPTS }
+      )
+    } catch (error) {
+      if (error instanceof CollectionBusyError) {
+        throw new HTTPError(
+          'The forum post is being created',
+          { id: collectionId },
+          STATUS_CODES.conflict
+        )
+      }
+      throw error
+    }
+  }
+
+  private createPost = async (collectionId: string) => {
+    const collection = await Collection.findOne<CollectionAttributes>(
+      collectionId
+    )
+    if (!collection) {
+      throw new HTTPError(
+        'Collection not found',
+        { id: collectionId },
+        STATUS_CODES.notFound
+      )
+    }
+    const isTP = isTPCollection(collection)
 
     if (collection.forum_link) {
       this.logger.warn(`Forum post already exists for ${collectionId}`)

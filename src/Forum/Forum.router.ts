@@ -19,6 +19,8 @@ import { Bridge } from '../ethereum/api/Bridge'
 import { peerAPI } from '../ethereum/api/peer'
 import { OwnableModel } from '../Ownable'
 import { ExpressApp } from '../common/ExpressApp'
+import { withCollectionLock } from '../Curation/collectionLock'
+import { CollectionBusyError } from '../Curation/AutoCuration.errors'
 import { ForumService } from './Forum.service'
 import { shortenAddress } from './utils'
 
@@ -85,6 +87,37 @@ export class ForumRouter extends Router {
         STATUS_CODES.conflict
       )
     }
+
+    try {
+      // Two callers that both saw no link would each open a topic: the link is read again once the lock is held.
+      // Its own lock key: forum calls take seconds and must not hold the collection's curation writes.
+      return await withCollectionLock(`forum-post:${collectionId}`, () =>
+        this.createPost(collectionId)
+      )
+    } catch (error) {
+      if (error instanceof CollectionBusyError) {
+        throw new HTTPError(
+          'The forum post is being created',
+          { id: collectionId },
+          STATUS_CODES.conflict
+        )
+      }
+      throw error
+    }
+  }
+
+  private createPost = async (collectionId: string) => {
+    const collection = await Collection.findOne<CollectionAttributes>(
+      collectionId
+    )
+    if (!collection) {
+      throw new HTTPError(
+        'Collection not found',
+        { id: collectionId },
+        STATUS_CODES.notFound
+      )
+    }
+    const isTP = isTPCollection(collection)
 
     if (collection.forum_link) {
       this.logger.warn(`Forum post already exists for ${collectionId}`)

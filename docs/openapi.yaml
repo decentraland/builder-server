@@ -1648,6 +1648,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The collection is not published, already has a forum post (`data.forum_link` holds its link), or its post is being created by another request
         '500':
           $ref: '#/components/responses/InternalServerError'
 

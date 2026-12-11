@@ -1195,6 +1195,42 @@ describe('AutoCurationService', () => {
         expect(mockSyncThread).toHaveBeenCalledWith(dbCollectionMock.id)
       })
 
+      describe('and the result carries an item the validator cannot judge', () => {
+        beforeEach(() => {
+          result = {
+            ...result,
+            items: [
+              ...result.items,
+              {
+                itemId: uuidv4(),
+                contentHash: 'otherHash',
+                passed: null,
+                findings: [],
+                unsupported: true,
+              },
+            ],
+          }
+        })
+
+        it('should reject the curation and record the whole result, the unjudged item included', async () => {
+          await service.handleValidationResult(dbCollectionMock.id, result)
+
+          expect(
+            mockUpdateCuration
+          ).toHaveBeenCalledWith(
+            expect.objectContaining({ status: CurationStatus.REJECTED }),
+            { id: 'curationId', status: CurationStatus.PENDING }
+          )
+          expect(mockRecordEventOnce).toHaveBeenCalledTimes(1)
+          expect(mockRecordEventOnce).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+              payload: result,
+            })
+          )
+        })
+      })
+
       describe('and a redelivery of the verdict was already recorded', () => {
         beforeEach(() => {
           mockRecordEventOnce.mockResolvedValue(undefined)
@@ -1483,7 +1519,14 @@ describe('AutoCurationService', () => {
               itemId: item.id,
               contentHash: 'localHash',
               passed: true,
-              findings: [],
+              findings: [
+                {
+                  rule: 'M-01',
+                  check: 'triangle-count',
+                  severity: 'warning',
+                  message: 'Close to the triangle budget',
+                },
+              ],
             },
             {
               itemId: unsupportedItemId,
@@ -1496,7 +1539,7 @@ describe('AutoCurationService', () => {
         }
       })
 
-      it('should hand only the unsupported items to a curator instead of recording an error', async () => {
+      it('should hand the collection to a curator with the whole result instead of recording an error', async () => {
         await service.handleValidationResult(dbCollectionMock.id, result)
 
         expect(mockRecordEventOnce).toHaveBeenCalledTimes(1)
@@ -1509,12 +1552,12 @@ describe('AutoCurationService', () => {
             reason: 'unsupported_items',
             validationId: 'latestValidation',
             rulesVersion: '0.4.0',
-            items: [result.items[1]],
+            items: result.items,
           },
         })
       })
 
-      it('should keep the curation pending and notify the curators with the unsupported items only', async () => {
+      it('should keep the curation pending and name only the unsupported items to the curators', async () => {
         await service.handleValidationResult(dbCollectionMock.id, result)
 
         expect(mockUpdateCuration).not.toHaveBeenCalled()

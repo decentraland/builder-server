@@ -2749,7 +2749,8 @@ components:
             Depends on the type: `review.automated_started` holds `{ validationId, trigger, itemIds }`,
             `review.automated_passed` / `review.automated_rejected` / `review.automated_error` hold the validation result,
             `review.automated_error` may also be `{ reason: "sweep_exhausted", validationId }`,
-            `review.human_required` holds `{ reason: "third_party" }`, `{ reason: "limit_reached" }` or `{ reason: "unsupported_items", validationId, items }`,
+            `review.human_required` holds `{ reason: "third_party" }`, `{ reason: "limit_reached" }`, `{ reason: "unsupported_items", validationId, rulesVersion, items }` with the result of every item validated
+            or `{ reason: "validator_error", validationId, rulesVersion, items }`,
             `review.appeal_requested` holds `{ note }`, `review.assigned` holds `{ assignee }`,
             `review.approved` holds `{ note? }`, `review.rejected` holds `{ rejectionReasons, rejectionMessage }`,
             `changes.submitted` holds `{ itemIds, note? }`, `review.comment` holds `{ message, itemId? }`.

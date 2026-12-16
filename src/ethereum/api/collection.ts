@@ -112,8 +112,8 @@ const getItemsQuery = () => gql`
 `
 
 const getItemsByCollectionIdQuery = () => gql`
-  query getItems($collectionId: String) {
-    items(where: { collection: $collectionId }) {
+  query getItems(${PAGINATION_VARIABLES}, $collectionId: String) {
+    items(${PAGINATION_ARGUMENTS}, where: { collection: $collectionId }) {
       ...itemFragment
     }
   }
@@ -268,19 +268,15 @@ export class CollectionAPI extends BaseGraphAPI {
   fetchItemsByContractAddress = async (
     contractAddress: string
   ): Promise<ItemFragment[]> => {
-    const {
-      data: { items = [] },
-    } = await logExecutionTime(
+    return logExecutionTime(
       () =>
-        this.query<{ items: ItemFragment[] }>({
+        this.paginate(['items'], {
           query: getItemsByCollectionIdQuery(),
           variables: { collectionId: contractAddress.toLowerCase() },
         }),
       this.logger,
       'Items by contract fetch'
     )
-
-    return items
   }
 
   fetchItemsByAuthorizedUser = async (

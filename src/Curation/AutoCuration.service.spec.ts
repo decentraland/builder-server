@@ -407,7 +407,13 @@ describe('AutoCurationService', () => {
           beforeEach(() => {
             otherItem = { ...item, id: uuidv4(), blockchain_item_id: '7' }
             mockFindItemsByCollection.mockResolvedValue([item, otherItem])
-            mockFetchRemoteItems.mockResolvedValue([])
+            mockFetchRemoteItems.mockResolvedValue([
+              {
+                ...itemFragmentMock,
+                blockchainId: '99',
+                contentHash: 'chainHash',
+              },
+            ])
           })
 
           it('should add it to the run', async () => {
@@ -2306,7 +2312,9 @@ describe('AutoCurationService', () => {
       mockFindCollection.mockResolvedValue(dbCollectionMock)
       mockFindItemsByIds.mockResolvedValue([item])
       mockFindItemsByCollection.mockResolvedValue([item])
-      mockFetchRemoteItems.mockResolvedValue([])
+      mockFetchRemoteItems.mockResolvedValue([
+        { ...itemFragmentMock, blockchainId: '99', contentHash: 'chainHash' },
+      ])
     })
 
     describe('and the feature flag is off', () => {
@@ -2359,7 +2367,8 @@ describe('AutoCurationService', () => {
 
       describe('and the graph is down', () => {
         beforeEach(() => {
-          mockFetchRemoteItems.mockRejectedValue(new Error('subgraph down'))
+          // What the graph client answers on most failures.
+          mockFetchRemoteItems.mockResolvedValue([])
         })
 
         it('should leave the re-send to the next sweep', async () => {
@@ -2376,7 +2385,6 @@ describe('AutoCurationService', () => {
         beforeEach(() => {
           editedItem = { ...item, id: uuidv4(), blockchain_item_id: '7' }
           mockFindItemsByCollection.mockResolvedValue([item, editedItem])
-          mockFetchRemoteItems.mockResolvedValue([])
         })
 
         it('should add it to the re-send', async () => {
@@ -2486,6 +2494,23 @@ describe('AutoCurationService', () => {
           })
           expect(mockNotifySlack).toHaveBeenCalledTimes(1)
           expect(mockSendValidation).not.toHaveBeenCalled()
+        })
+
+        describe('and the graph is down', () => {
+          beforeEach(() => {
+            mockFetchRemoteItems.mockRejectedValue(new Error('subgraph down'))
+          })
+
+          it('should still give up and tell the curators', async () => {
+            await service.sweepStaleValidations()
+
+            expect(mockRecordEventOnce).toHaveBeenCalledWith(
+              expect.objectContaining({
+                payload: { reason: 'sweep_exhausted', validationId: 'lost' },
+              })
+            )
+            expect(mockNotifySlack).toHaveBeenCalledTimes(1)
+          })
         })
 
         it('should give up after three re-sends', () => {
@@ -3015,7 +3040,13 @@ describe('AutoCurationService', () => {
 
       describe('and another item, unchanged since it was judged, differs from the chain', () => {
         beforeEach(() => {
-          mockFetchRemoteItems.mockResolvedValue([])
+          mockFetchRemoteItems.mockResolvedValue([
+            {
+              ...itemFragmentMock,
+              blockchainId: '99',
+              contentHash: 'chainHash',
+            },
+          ])
         })
 
         it('should validate both, so a pass covers the collection', async () => {
@@ -3051,7 +3082,8 @@ describe('AutoCurationService', () => {
 
       describe('and the graph is down', () => {
         beforeEach(() => {
-          mockFetchRemoteItems.mockRejectedValue(new Error('subgraph down'))
+          // What the graph client answers on most failures.
+          mockFetchRemoteItems.mockResolvedValue([])
         })
 
         it('should wait for the next sweep', async () => {

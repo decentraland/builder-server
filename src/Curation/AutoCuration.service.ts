@@ -556,7 +556,7 @@ export class AutoCurationService {
           continue
         }
 
-        const onChainHashes = await this.fetchOnChainHashes(collection)
+        const onChainHashes = await this.findOnChainHashes(collection)
         let giveUpNotice: string | undefined
         const started = await withCollectionLock(collection.id, async () => {
           // A creator retry may have started a newer validation since the query ran.
@@ -590,6 +590,10 @@ export class AutoCurationService {
             return undefined
           }
 
+          // Nobody waits for this run, so it is left to a sweep that can tell which items changed.
+          if (!onChainHashes) {
+            return undefined
+          }
           const items = await this.findItemsToRevalidate(
             collection,
             onChainHashes,
@@ -1256,7 +1260,7 @@ export class AutoCurationService {
             ? await Item.findOrderedByCollectionId(collection.id)
             : await this.findChangedItems(
                 collection,
-                await this.fetchOnChainHashes(collection)
+                await this.findOnChainHashes(collection)
               )
         if (items.length === 0) {
           logger.info(
@@ -1619,6 +1623,10 @@ export class AutoCurationService {
     const remoteItems = await collectionAPI.fetchItemsByContractAddress(
       collection.contract_address!
     )
+    // The graph client answers most failures with no items, and a published collection always has some.
+    if (remoteItems.length === 0) {
+      throw new Error('the graph returned no items')
+    }
     return new Map(
       remoteItems.map((remoteItem) => [
         remoteItem.blockchainId,
@@ -1638,9 +1646,9 @@ export class AutoCurationService {
       return await this.fetchOnChainHashes(collection)
     } catch (error) {
       logger.warn(
-        `Could not read the on-chain items of collection ${
-          collection.id
-        }, taking all of them as changed: ${(error as Error).message}`
+        `Could not read the on-chain items of collection ${collection.id}: ${
+          (error as Error).message
+        }`
       )
       return undefined
     }

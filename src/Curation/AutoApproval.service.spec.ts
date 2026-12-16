@@ -602,7 +602,9 @@ describe('AutoApprovalService', () => {
     describe('and an approval was taken as failed', () => {
       beforeEach(() => {
         mockFindOpen.mockResolvedValue([])
-        mockFindFailed.mockResolvedValue([request])
+        mockFindFailed.mockResolvedValue([
+          { ...request, failed_at: new Date(2000 * 1000) },
+        ])
         mockStage.mockResolvedValue(
           buildEvent(CollectionEventType.REVIEW_HUMAN_REQUIRED, {
             reason: 'approval_failed',
@@ -611,15 +613,26 @@ describe('AutoApprovalService', () => {
         )
       })
 
-      it('should record it once the graph shows that the collection is live', async () => {
+      const goLive = () => {
         remoteCollection.isApproved = true
-        for (const [i, item] of items.entries()) {
-          remoteItems[i].contentHash = await mockHash(item)
-        }
+        remoteItems[0].contentHash = 'hash-item-0'
+        remoteItems[1].contentHash = 'hash-item-1'
+      }
+
+      it('should record it once the graph shows that the collection is live', async () => {
+        goLive()
+        remoteCollection.reviewedAt = '1999'
         await service.sweep()
         expect(mockRecord).toHaveBeenCalledWith(
           expect.objectContaining({ type: CollectionEventType.REVIEW_APPROVED })
         )
+      })
+
+      it('should leave an approval made after the failure to the curator who made it', async () => {
+        goLive()
+        remoteCollection.reviewedAt = '2001'
+        await service.sweep()
+        expect(mockRecord).not.toHaveBeenCalled()
       })
 
       it('should leave it to the curator when it is not live', async () => {
@@ -674,6 +687,8 @@ describe('AutoApprovalService', () => {
     it('should not keep creators waiting once the flag is off', async () => {
       mockFlag.mockResolvedValue(false)
       open(APPROVAL_WAKE_AFTER_MS + 1000)
+      await service.sweep()
+      expect(mockRecord).not.toHaveBeenCalled()
       await service.sweep()
       expect(mockRecord).toHaveBeenCalledTimes(1)
       expect(mockWake).not.toHaveBeenCalled()

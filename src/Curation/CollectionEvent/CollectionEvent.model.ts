@@ -261,9 +261,9 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
   /** The requests of new collections whose approval failed since then, with nothing after it. */
   static findFailedApprovalRequests(
     since: Date
-  ): Promise<CollectionEventAttributes[]> {
-    return this.query<CollectionEventAttributes>(SQL`
-      SELECT requested.*
+  ): Promise<(CollectionEventAttributes & { failed_at: Date })[]> {
+    return this.query<CollectionEventAttributes & { failed_at: Date }>(SQL`
+      SELECT requested.*, failed.created_at AS failed_at
         FROM ${raw(this.tableName)} requested
         JOIN ${raw(this.tableName)} failed
           ON failed.collection_id = requested.collection_id

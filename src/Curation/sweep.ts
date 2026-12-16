@@ -60,10 +60,11 @@ async function sweepUnderLock(
 }
 
 export function startAutoCurationSweep(
-  service = new AutoCurationService()
+  service = new AutoCurationService(),
+  approvals = new AutoApprovalService()
 ): NodeJS.Timeout {
   const timer = setInterval(() => {
-    runAutoCurationSweep(service).catch((error: Error) => {
+    runAutoCurationSweep(service, approvals).catch((error: Error) => {
       console.error('Error sweeping stale validations', error.message)
     })
   }, SWEEP_INTERVAL_MS)

@@ -114,6 +114,8 @@ function hasPendingVideo(item: ItemAttributes): boolean {
 
 /** Approves on-chain the collections the validator passed, through a job that holds a Curators Committee wallet. */
 export class AutoApprovalService {
+  private wasOffLastSweep = false
+
   /** With the review flow off nothing is decided in the validator's name, so nothing is approved either. */
   async isEnabled(): Promise<boolean> {
     return (
@@ -283,6 +285,9 @@ export class AutoApprovalService {
       return
     }
     const isEnabled = await this.isEnabled()
+    // A server that just started and can't read the flags takes them as off: only a second sweep makes sure.
+    const isTurnedOff = !isEnabled && this.wasOffLastSweep
+    this.wasOffLastSweep = !isEnabled
     const now = Date.now()
     let isSomeoneWaiting = false
     for (const request of open) {
@@ -290,7 +295,10 @@ export class AutoApprovalService {
       if (age < APPROVAL_WAKE_AFTER_MS) {
         continue
       }
-      if (isEnabled && age < APPROVAL_TIMEOUT_MS) {
+      if (!isTurnedOff && age < APPROVAL_TIMEOUT_MS) {
+        if (!isEnabled) {
+          continue
+        }
         isSomeoneWaiting = true
         // In case its message was lost. A repeated one is harmless: the job resumes the approval, or learns it is over.
         if (
@@ -309,9 +317,9 @@ export class AutoApprovalService {
         await this.close(
           request,
           collection,
-          isEnabled
-            ? 'it did not finish in time'
-            : 'automatic approvals are off'
+          isTurnedOff
+            ? 'automatic approvals are off'
+            : 'it did not finish in time'
         )
       } catch (error) {
         logger.error(
@@ -331,13 +339,20 @@ export class AutoApprovalService {
     const failed = await CollectionEvent.findFailedApprovalRequests(
       new Date(Date.now() - LATE_APPROVAL_WINDOW_MS)
     )
-    for (const { collection_id, payload } of failed) {
+    for (const { collection_id, payload, failed_at } of failed) {
       try {
         const { request, collection } = await this.findRequest(
           collection_id,
           payload.approvalId as string
         )
-        if (await this.isLive(request, collection)) {
+        const { reviewedAt } = (
+          await this.fetchChainState(collection)
+        ).collection
+        // One made after the failure is a curator's, who is about to be recorded.
+        if (
+          Number(reviewedAt) * 1000 < new Date(failed_at).getTime() &&
+          (await this.isLive(request, collection))
+        ) {
           await this.finish(request)
         }
       } catch (error) {

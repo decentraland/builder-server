@@ -32,6 +32,9 @@ export async function verifyPlan(
   if (verdict.version !== ATTESTATION_VERSION) {
     throw new ApprovalRefusedError('the verdict has an unknown format')
   }
+  if (!Array.isArray(verdict.items)) {
+    throw new ApprovalRefusedError('the verdict lists no items')
+  }
   if (verdict.verdict !== 'passed') {
     throw new ApprovalRefusedError('the signed verdict is not a pass')
   }

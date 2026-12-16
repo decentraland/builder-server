@@ -3,6 +3,7 @@ import { server } from 'decentraland-server'
 import { env } from 'decentraland-commons'
 import { verify } from '@dcl/crypto-middleware'
 import { Router } from '../common/Router'
+import { RawBodyRequest } from '../common/ExpressApp'
 import { asyncHandler } from '../common/asyncHandler'
 import { STATUS_CODES } from '../common/HTTPError'
 import { withSchemaValidation } from '../middleware'
@@ -33,7 +34,8 @@ export const withApproverAuthentication = asyncHandler(
         ).then(
           ({ auth, authMetadata }) =>
             req.method === 'GET' ||
-            authMetadata.bodyHash === hashBody(JSON.stringify(req.body))
+            authMetadata.bodyHash ===
+              hashBody((req as RawBodyRequest).rawBody ?? '')
               ? auth.toLowerCase()
               : undefined,
           () => undefined

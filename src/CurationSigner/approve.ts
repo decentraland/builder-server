@@ -12,6 +12,7 @@ import { AttestationPayload, verifyPlan } from './verdict'
 
 const POLL_MS = 10 * 1000
 const INDEXER_TIMEOUT_MS = 10 * 60 * 1000
+const CATALYST_TIMEOUT_MS = 5 * 60 * 1000
 
 export type ApprovalDeps = {
   builder: Pick<BuilderClient, 'getPlan' | 'sendResult'>
@@ -50,7 +51,12 @@ export async function approveCollection(
     isReady: (plan: ApprovalPlan) => boolean,
     description: string
   ) => {
-    for (let waited = 0; waited <= INDEXER_TIMEOUT_MS; waited += POLL_MS) {
+    const deadline = Date.now() + INDEXER_TIMEOUT_MS
+    for (
+      let waited = 0;
+      waited <= INDEXER_TIMEOUT_MS && Date.now() <= deadline;
+      waited += POLL_MS
+    ) {
       const plan = await getVerifiedPlan()
       if (isReady(plan)) {
         return plan
@@ -84,10 +90,10 @@ export async function approveCollection(
     'the new content hashes'
   )
 
-  const toDeploy = await catalyst.findItemsToDeploy(plan.items)
+  const toDeploy = await withTimeout(catalyst.findItemsToDeploy(plan.items))
   for (const item of toDeploy) {
     log(`Deploying item ${item.itemId}`)
-    await catalyst.deploy(item)
+    await withTimeout(catalyst.deploy(item))
   }
 
   if (!onChain.isApproved) {
@@ -110,6 +116,20 @@ export async function approveCollection(
   await confirm(message, deps)
 }
 
+/** Its client has no timeout, and a job that hangs holds every approval behind it. */
+function withTimeout<T>(task: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout
+  return Promise.race([
+    task,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('the Catalyst did not answer in time')),
+        CATALYST_TIMEOUT_MS
+      )
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
 function toRescueEntry(item: ApprovalPlanItem): RescueEntry {
   return {
     tokenId: item.tokenId,
@@ -128,7 +148,12 @@ async function confirm(
   { builder, sleep }: ApprovalDeps
 ): Promise<void> {
   let reason = ''
-  for (let waited = 0; waited <= INDEXER_TIMEOUT_MS; waited += POLL_MS) {
+  const deadline = Date.now() + INDEXER_TIMEOUT_MS
+  for (
+    let waited = 0;
+    waited <= INDEXER_TIMEOUT_MS && Date.now() <= deadline;
+    waited += POLL_MS
+  ) {
     try {
       await builder.sendResult(message, { status: 'approved' })
       return

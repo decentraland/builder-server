@@ -5,6 +5,8 @@ import {
 } from '@aws-sdk/client-kms'
 import { BigNumber, TypedDataDomain, TypedDataField, utils } from 'ethers'
 
+const KMS_TIMEOUT_MS = 10 * 1000
+
 const SECP256K1_N = BigNumber.from(
   '0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141'
 )
@@ -27,7 +29,13 @@ export class KmsSigner implements WalletSigner {
 
   constructor(
     private keyId: string,
-    private client: Pick<KMSClient, 'send'> = new KMSClient({})
+    private client: Pick<KMSClient, 'send'> = new KMSClient({
+      requestHandler: {
+        connectionTimeout: KMS_TIMEOUT_MS,
+        requestTimeout: KMS_TIMEOUT_MS,
+        throwOnRequestTimeout: true,
+      },
+    })
   ) {}
 
   async getAddress(): Promise<string> {

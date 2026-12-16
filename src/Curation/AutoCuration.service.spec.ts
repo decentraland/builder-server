@@ -3243,7 +3243,7 @@ describe('AutoCurationService', () => {
         CollectionEventType.REVIEW_REJECTED,
       ],
       [
-        'the creator appealed a rejection after the pass',
+        "the creator appealed the validator's rejection",
         CollectionEventType.REVIEW_APPEAL_REQUESTED,
       ],
     ])('and %s', (_, latestStage) => {
@@ -3256,6 +3256,46 @@ describe('AutoCurationService', () => {
 
         expect(mockRecordEvent).not.toHaveBeenCalled()
         expect(mockSendValidation).not.toHaveBeenCalled()
+      })
+    })
+
+    describe("and the creator appealed a curator's rejection", () => {
+      beforeEach(() => {
+        mockFindLatestEventByTypes.mockResolvedValue(
+          buildEvent(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+        )
+        mockFindLatestDecidedByCurator.mockResolvedValue({
+          id: 'rejectedCurationId',
+          status: CurationStatus.REJECTED,
+        })
+      })
+
+      it('should validate the edited item to inform the curators', async () => {
+        await service.revalidateEditedCollections()
+
+        expect(mockRecordEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_AUTOMATED_STARTED,
+            payload: expect.objectContaining({
+              trigger: 'edit',
+              itemIds: [editedItem.id],
+              informational: true,
+            }),
+          })
+        )
+        expect(mockSendValidation).toHaveBeenCalledTimes(1)
+      })
+
+      describe('and nothing changed since it was judged', () => {
+        beforeEach(() => {
+          mockFindItemsByCollection.mockResolvedValue([untouchedItem])
+        })
+
+        it('should not validate it', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockSendValidation).not.toHaveBeenCalled()
+        })
       })
     })
 

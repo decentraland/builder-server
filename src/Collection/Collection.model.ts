@@ -639,9 +639,9 @@ export class Collection extends Model<CollectionAttributes> {
   }
 
   /**
-   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict, and
-   * with an on-chain item whose stored hash differs from the latest judged one, or that no run judged: only the chain
-   * tells whether that one changed.
+   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict or at
+   * an appeal, and with an on-chain item whose stored hash differs from the latest judged one, or that no run judged:
+   * only the chain tells whether that one changed. The service narrows the appeals to those of a curator's rejection.
    */
   static findPendingWithEditedItems() {
     return this.query<CollectionAttributes>(
@@ -659,7 +659,10 @@ export class Collection extends Model<CollectionAttributes> {
                 AND stage.type = ANY(${REVIEW_STAGE_EVENT_TYPES})
               ORDER BY stage.created_at DESC, stage.id DESC
               LIMIT 1
-          ) = ANY(${JUDGED_VERDICT_EVENT_TYPES})
+          ) = ANY(${[
+            ...JUDGED_VERDICT_EVENT_TYPES,
+            CollectionEventType.REVIEW_APPEAL_REQUESTED,
+          ]})
           AND EXISTS (
             SELECT 1
               FROM ${raw(Item.tableName)} items

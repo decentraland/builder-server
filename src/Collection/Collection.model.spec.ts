@@ -426,7 +426,7 @@ describe('Collection model', () => {
   })
 
   describe('when finding the collections whose edits the sweep revalidates', () => {
-    it('should take published standard collections with a pending latest curation, an automated pass as the latest review stage and an on-chain item whose stored hash differs from its latest judged one', async () => {
+    it('should take published standard collections with a pending latest curation, an automated verdict or an appeal as the latest review stage and an on-chain item whose stored hash differs from its latest judged one', async () => {
       await Collection.findPendingWithEditedItems()
 
       const text = normalize(lastQuery().text)
@@ -448,6 +448,7 @@ describe('Collection model', () => {
         [
           CollectionEventType.REVIEW_AUTOMATED_PASSED,
           CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+          CollectionEventType.REVIEW_APPEAL_REQUESTED,
         ],
         CollectionEventType.REVIEW_AUTOMATED_STARTED,
       ])

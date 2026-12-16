@@ -3259,15 +3259,47 @@ describe('AutoCurationService', () => {
       })
     })
 
-    describe("and the creator appealed a curator's rejection", () => {
+    describe('and the creator appealed, with a curator approval as the last curator decision', () => {
       beforeEach(() => {
-        mockFindLatestEventByTypes.mockResolvedValue(
-          buildEvent(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+        mockFindLatestEventByTypes.mockImplementation((_, types) =>
+          Promise.resolve(
+            buildEvent(
+              types.includes(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+                ? CollectionEventType.REVIEW_APPEAL_REQUESTED
+                : CollectionEventType.REVIEW_APPROVED
+            )
+          )
         )
         mockFindLatestDecidedByCurator.mockResolvedValue({
-          id: 'rejectedCurationId',
-          status: CurationStatus.REJECTED,
+          id: 'approvedCurationId',
+          status: CurationStatus.APPROVED,
         })
+      })
+
+      it('should leave it to the curators', async () => {
+        await service.revalidateEditedCollections()
+
+        expect(mockSendValidation).not.toHaveBeenCalled()
+      })
+    })
+
+    describe.each([
+      ["a curator's rejection", CollectionEventType.REVIEW_REJECTED, undefined],
+      [
+        "a curator's rejection from before the timeline existed",
+        undefined,
+        { id: 'rejectedCurationId', status: CurationStatus.REJECTED },
+      ],
+    ])('and the creator appealed %s', (_, decisionType, decidedCuration) => {
+      beforeEach(() => {
+        mockFindLatestEventByTypes.mockImplementation((_, types) =>
+          Promise.resolve(
+            types.includes(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+              ? buildEvent(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+              : decisionType && buildEvent(decisionType)
+          )
+        )
+        mockFindLatestDecidedByCurator.mockResolvedValue(decidedCuration)
       })
 
       it('should validate the edited item to inform the curators', async () => {

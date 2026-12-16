@@ -104,7 +104,7 @@ const hasPendingItemCuration = () =>
  * The collection's automated review is running: its latest request is pending and its newest event that moves the
  * review (an assignment, a changes note or a comment doesn't) is a start or an error the sweep will re-send, for a
  * run started since the cutoff, as the sweep measures it. Mirrors the creators' site, which shows these collections
- * as auto-reviewing instead of waiting for a curator.
+ * as auto-reviewing instead of waiting for a curator. An informational run never counts: a curator decides anyway.
  */
 const isAutoReviewing = (since: Date | undefined) =>
   since
@@ -120,7 +120,7 @@ const isAutoReviewing = (since: Date | undefined) =>
         CollectionEvent.tableName
       )} run_start WHERE run_start.collection_id = collections.id AND run_start.type = ${
         CollectionEventType.REVIEW_AUTOMATED_STARTED
-      } AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= ${since}) AND (latest_stage.type = ${
+      } AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= ${since} AND run_start.payload->>'informational' IS DISTINCT FROM 'true') AND (latest_stage.type = ${
         CollectionEventType.REVIEW_AUTOMATED_STARTED
       } OR (latest_stage.type = ${
         CollectionEventType.REVIEW_AUTOMATED_ERROR

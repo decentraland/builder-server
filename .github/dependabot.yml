@@ -1,0 +1,19 @@
+# Security updates arrive grouped instead of one PR per vulnerable package. Regular version updates are off.
+version: 2
+updates:
+  - package-ecosystem: 'npm'
+    directories: ['/', '/.ci']
+    schedule:
+      interval: 'monthly'
+    # Only limits version updates; security updates ignore it.
+    open-pull-requests-limit: 0
+    groups:
+      security-minor-patch:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+      # Apart, so a breaking major doesn't block the safe fixes.
+      security-major:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: ['major']

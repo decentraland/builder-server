@@ -1,7 +1,11 @@
-import { ApprovalMessage, ApprovalPlan } from '../Curation/AutoApproval.types'
+import {
+  ApprovalMessage,
+  ApprovalPlan,
+  ApprovalPlanItem,
+} from '../Curation/AutoApproval.types'
 import { BuilderClient } from './builder'
 import { CatalystDeployer } from './catalyst'
-import { CommitteeChain, OnChainCollection } from './chain'
+import { CommitteeChain, OnChainCollection, RescueEntry } from './chain'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { getOnChainMetadata } from './itemMetadata'
 import { AttestationPayload, verifyPlan } from './verdict'
@@ -72,14 +76,7 @@ export async function approveCollection(
   )
   if (toRescue.length > 0) {
     log(`Writing the content hash of ${toRescue.length} item(s)`)
-    await chain.rescueItems(
-      address,
-      toRescue.map((item) => ({
-        tokenId: item.tokenId,
-        contentHash: item.contentHash,
-        metadata: getOnChainMetadata(item),
-      }))
-    )
+    await chain.rescueItems(address, toRescue.map(toRescueEntry))
   }
   plan = await waitForPlan(
     ({ items }) =>
@@ -107,15 +104,24 @@ export async function approveCollection(
     }
     if (!latest.isApproved) {
       log('Approving the collection')
-      await chain.approve(address)
+      await chain.approve(address, plan.items.map(toRescueEntry))
     }
   }
   await confirm(message, deps)
 }
 
+function toRescueEntry(item: ApprovalPlanItem): RescueEntry {
+  return {
+    tokenId: item.tokenId,
+    contentHash: item.contentHash,
+    metadata: getOnChainMetadata(item),
+  }
+}
+
 /**
  * The Builder takes the result once the graph shows it. The plan no longer matters, as an edit or a decision from now
- * on doesn't undo the approval, and neither does another attempt, which could reopen what a curator just disabled.
+ * on doesn't undo the approval. Nor is it tried again, as that could reopen what a curator just disabled: the Builder's
+ * sweep records it when the graph catches up.
  */
 async function confirm(
   message: ApprovalMessage,

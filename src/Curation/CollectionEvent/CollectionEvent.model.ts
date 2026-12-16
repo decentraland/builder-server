@@ -258,6 +258,31 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
         ORDER BY requested.created_at`)
   }
 
+  /** The requests of new collections whose approval failed since then, with nothing after it. */
+  static findFailedApprovalRequests(
+    since: Date
+  ): Promise<CollectionEventAttributes[]> {
+    return this.query<CollectionEventAttributes>(SQL`
+      SELECT requested.*
+        FROM ${raw(this.tableName)} requested
+        JOIN ${raw(this.tableName)} failed
+          ON failed.collection_id = requested.collection_id
+            AND failed.type = ${CollectionEventType.REVIEW_HUMAN_REQUIRED}
+            AND failed.payload->>'reason' = ${APPROVAL_FAILED_REASON}
+            AND failed.payload->>'approvalId' = requested.payload->>'approvalId'
+        WHERE requested.type = ${CollectionEventType.REVIEW_APPROVAL_REQUESTED}
+          AND requested.payload->>'wasApproved' IS NULL
+          AND failed.created_at > ${since}
+          AND NOT EXISTS (
+            SELECT 1
+              FROM ${raw(this.tableName)} newer
+              WHERE newer.collection_id = failed.collection_id
+                AND newer.type = ANY(${REVIEW_STAGE_EVENT_TYPES})
+                AND newer.created_at > failed.created_at
+          )
+        ORDER BY failed.created_at`)
+  }
+
   static async countByTypeSince(
     type: CollectionEventType,
     since: Date

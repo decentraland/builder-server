@@ -181,6 +181,10 @@ describe('the approval job', () => {
         },
         expect.objectContaining({ tokenId: '1' }),
       ])
+      // Its creator may have changed the texts since.
+      expect(jobDeps.chain.approve.mock.calls[0]).toEqual(
+        jobDeps.chain.rescueItems.mock.calls[0]
+      )
       expect(jobDeps.builder.sendResult).toHaveBeenCalledWith(message, {
         status: 'approved',
       })

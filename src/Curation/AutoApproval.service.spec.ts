@@ -55,6 +55,7 @@ const mockVerdict = CollectionEvent.findVerdictByValidationId as jest.Mock
 const mockCount = CollectionEvent.countByTypeSince as jest.Mock
 const mockFindRequest = CollectionEvent.findApprovalRequest as jest.Mock
 const mockFindOpen = CollectionEvent.findOpenApprovalRequests as jest.Mock
+const mockFindFailed = CollectionEvent.findFailedApprovalRequests as jest.Mock
 const mockCuration = CollectionCuration.findLatestByCollectionId as jest.Mock
 const mockUpdateCuration = CollectionCuration.update as jest.Mock
 const mockCreateCuration = CollectionCuration.create as jest.Mock
@@ -594,6 +595,39 @@ describe('AutoApprovalService', () => {
   })
 
   describe('when sweeping', () => {
+    beforeEach(() => {
+      mockFindFailed.mockResolvedValue([])
+    })
+
+    describe('and an approval was taken as failed', () => {
+      beforeEach(() => {
+        mockFindOpen.mockResolvedValue([])
+        mockFindFailed.mockResolvedValue([request])
+        mockStage.mockResolvedValue(
+          buildEvent(CollectionEventType.REVIEW_HUMAN_REQUIRED, {
+            reason: 'approval_failed',
+            approvalId,
+          })
+        )
+      })
+
+      it('should record it once the graph shows that the collection is live', async () => {
+        remoteCollection.isApproved = true
+        for (const [i, item] of items.entries()) {
+          remoteItems[i].contentHash = await mockHash(item)
+        }
+        await service.sweep()
+        expect(mockRecord).toHaveBeenCalledWith(
+          expect.objectContaining({ type: CollectionEventType.REVIEW_APPROVED })
+        )
+      })
+
+      it('should leave it to the curator when it is not live', async () => {
+        await service.sweep()
+        expect(mockRecord).not.toHaveBeenCalled()
+      })
+    })
+
     const open = (age: number) => {
       request.created_at = new Date(Date.now() - age)
       mockFindOpen.mockResolvedValue([request])

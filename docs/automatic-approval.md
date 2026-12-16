@@ -16,11 +16,16 @@ separate job, which is the only one that can use the wallet, checks the validato
    from the plan, the name is not the signed one, or the symbol or the metadata's address are not the ones the
    creators' site writes.
 4. It follows the order of a curator's approval: `rescueItems` (the new hashes), wait for the graph, deploy to the
-   Catalyst, `setApproved(true)`. It asks for the plan again before opening the collection, so a curator's rejection or
-   the flag stop it. A collection that was open when the approval was requested is never opened again: if it no longer
-   is, a curator disabled it. Steps already done are skipped, so a second attempt resumes the first.
+   Catalyst, `setApproved(true)`. The last transaction writes the items again along with the approval, because until
+   then the creator can change their texts through the contract. It asks for the plan again before opening the
+   collection, so a curator's rejection or the flag stop it. A collection that was open when the approval was requested
+   is never opened again: if it no longer is, a curator disabled it. Steps already done are skipped, so a second attempt
+   resumes the first.
 5. It posts the result until the server takes it, which is once the graph shows the approval. From then on an edit or a
    decision doesn't undo it; if a curator rejected the collection in the last seconds, Slack says that it is live.
+
+If the graph takes more than 10 minutes to show the approval, it is taken as failed and the sweep records it when it
+does.
 
 Anything else ends in `review.human_required` with `reason: 'approval_failed'` and a Slack notice: a refusal at once, a
 network, relayer or Catalyst failure after four attempts, and silence after 6 hours. A curator's approval resumes

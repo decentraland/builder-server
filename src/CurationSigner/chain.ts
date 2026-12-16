@@ -44,6 +44,14 @@ export type RescueEntry = {
   metadata: string
 }
 
+function encodeRescue(entries: RescueEntry[]): string {
+  return COLLECTION_INTERFACE.encodeFunctionData('rescueItems', [
+    entries.map((entry) => entry.tokenId),
+    entries.map((entry) => entry.contentHash),
+    entries.map((entry) => entry.metadata),
+  ])
+}
+
 /**
  * Reads the collection from the chain, and writes to it as a member of the Curators Committee. The wallet holds no
  * funds: Decentraland's relayer pays for what it signs.
@@ -74,24 +82,24 @@ export class CommitteeChain {
   }
 
   rescueItems(address: string, entries: RescueEntry[]): Promise<void> {
-    return this.manageCollection(
-      address,
-      COLLECTION_INTERFACE.encodeFunctionData('rescueItems', [
-        entries.map((entry) => entry.tokenId),
-        entries.map((entry) => entry.contentHash),
-        entries.map((entry) => entry.metadata),
-      ])
-    )
+    return this.manageCollection(address, [encodeRescue(entries)])
   }
 
-  approve(address: string): Promise<void> {
-    return this.manageCollection(
-      address,
-      COLLECTION_INTERFACE.encodeFunctionData('setApproved', [true])
-    )
+  /**
+   * Opens the collection and, in the same transaction, writes all its items again: until then its creator can change
+   * their texts through the contract.
+   */
+  approve(address: string, entries: RescueEntry[]): Promise<void> {
+    return this.manageCollection(address, [
+      encodeRescue(entries),
+      COLLECTION_INTERFACE.encodeFunctionData('setApproved', [true]),
+    ])
   }
 
-  private async manageCollection(address: string, call: string): Promise<void> {
+  private async manageCollection(
+    address: string,
+    calls: string[]
+  ): Promise<void> {
     const committee = getContract(ContractName.Committee, this.chainId)
     const from = await this.signer.getAddress()
     const contract = new Contract(
@@ -103,7 +111,7 @@ export class CommitteeChain {
       getContract(ContractName.CollectionManager, this.chainId).address,
       getContract(ContractName.Forwarder, this.chainId).address,
       address,
-      [call],
+      calls,
     ]
     // The relayer only says that a transaction would fail; simulated here, the contract says why.
     await contract.callStatic.manageCollection(...args, { from })

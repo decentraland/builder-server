@@ -1,4 +1,10 @@
+import { createHash } from 'crypto'
 import { EntityMetadata, VerdictAttestation } from './AutoCuration.types'
+
+/** What the job's signature covers of a body: the signature itself is only of the method, the path and the date. */
+export function hashBody(content: string): string {
+  return createHash('sha256').update(content).digest('hex')
+}
 
 /** Wakes the approval job for one request. It carries no decision: the job asks this server what to approve. */
 export type ApprovalMessage = {

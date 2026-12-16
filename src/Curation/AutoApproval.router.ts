@@ -7,7 +7,11 @@ import { asyncHandler } from '../common/asyncHandler'
 import { STATUS_CODES } from '../common/HTTPError'
 import { withSchemaValidation } from '../middleware'
 import { AutoApprovalService, getApproverAddress } from './AutoApproval.service'
-import { ApprovalResult, approvalResultSchema } from './AutoApproval.types'
+import {
+  ApprovalResult,
+  approvalResultSchema,
+  hashBody,
+} from './AutoApproval.types'
 import { toAutoCurationHTTPError } from './AutoCuration.errors'
 
 const API_VERSION = env.get('API_VERSION', 'v1')
@@ -27,7 +31,11 @@ export const withApproverAuthentication = asyncHandler(
           req.headers as Record<string, string | string[] | undefined>,
           { expiration: SIGNATURE_MAX_AGE_MS }
         ).then(
-          ({ auth }) => auth.toLowerCase(),
+          ({ auth, authMetadata }) =>
+            req.method === 'GET' ||
+            authMetadata.bodyHash === hashBody(JSON.stringify(req.body))
+              ? auth.toLowerCase()
+              : undefined,
           () => undefined
         )
       : undefined

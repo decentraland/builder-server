@@ -13,7 +13,13 @@ const COMMITTEE = new ethers.utils.Interface([
   'function manageCollection(address,address,address,bytes[])',
   'function executeMetaTransaction(address,bytes,bytes32,bytes32,uint8) returns (bytes)',
 ])
-const SET_APPROVED = new ethers.utils.Interface(['function setApproved(bool)'])
+const COLLECTION_CALLS = new ethers.utils.Interface([
+  'function setApproved(bool)',
+  'function rescueItems(uint256[],string[],string[])',
+])
+const ENTRIES = [
+  { tokenId: '0', contentHash: 'bafkreiexample123', metadata: '1:w:Hat:A hat' },
+]
 
 describe('the Committee chain', () => {
   const wallet = new Wallet(`0x${'11'.repeat(32)}`)
@@ -47,8 +53,8 @@ describe('the Committee chain', () => {
     chain = new CommitteeChain(provider, signer, AMOY, 'http://relayer/v1')
   })
 
-  it('should send the relayer the approval of that collection, signed by the wallet with its nonce', async () => {
-    await chain.approve(COLLECTION)
+  it('should send the relayer the items and the approval in one transaction, signed by the wallet with its nonce', async () => {
+    await chain.approve(COLLECTION, ENTRIES)
 
     const [url, { body }] = mockFetch.mock.calls[0]
     const { from, params } = JSON.parse(body).transactionData
@@ -67,7 +73,12 @@ describe('the Committee chain', () => {
     )
     expect(collection).toBe(COLLECTION)
     expect(calls).toEqual([
-      SET_APPROVED.encodeFunctionData('setApproved', [true]),
+      COLLECTION_CALLS.encodeFunctionData('rescueItems', [
+        ['0'],
+        ['bafkreiexample123'],
+        ['1:w:Hat:A hat'],
+      ]),
+      COLLECTION_CALLS.encodeFunctionData('setApproved', [true]),
     ])
     expect(
       ethers.utils.verifyTypedData(
@@ -99,7 +110,9 @@ describe('the Committee chain', () => {
     simulate.mockImplementation(() => {
       throw new Error('CALLER_IS_NOT_A_MEMBER')
     })
-    await expect(chain.approve(COLLECTION)).rejects.toThrow('NOT_A_MEMBER')
+    await expect(chain.approve(COLLECTION, ENTRIES)).rejects.toThrow(
+      'NOT_A_MEMBER'
+    )
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
@@ -109,14 +122,16 @@ describe('the Committee chain', () => {
       status: 400,
       json: async () => ({ ok: false, message: 'quota exceeded' }),
     })
-    await expect(chain.approve(COLLECTION)).rejects.toThrow('quota exceeded')
+    await expect(chain.approve(COLLECTION, ENTRIES)).rejects.toThrow(
+      'quota exceeded'
+    )
   })
 
   it('should fail when the transaction reverts or is not mined in time', async () => {
     const wait = provider.waitForTransaction as jest.Mock
     wait.mockResolvedValueOnce({ status: 0 })
-    await expect(chain.approve(COLLECTION)).rejects.toThrow('reverted')
+    await expect(chain.approve(COLLECTION, ENTRIES)).rejects.toThrow('reverted')
     wait.mockRejectedValueOnce(new Error('timeout exceeded'))
-    await expect(chain.approve(COLLECTION)).rejects.toThrow('timeout')
+    await expect(chain.approve(COLLECTION, ENTRIES)).rejects.toThrow('timeout')
   })
 })

@@ -65,6 +65,7 @@ export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000
 // A job that died leaves its request in the queue, and nothing else would start another.
 export const APPROVAL_WAKE_AFTER_MS = 20 * 60 * 1000
 const APPROVAL_REQUEUE_EVERY_MS = 60 * 60 * 1000
+const LATE_APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000
 
 const IMAGE_PATH = 'image.png'
 
@@ -276,6 +277,7 @@ export class AutoApprovalService {
 
   /** Closes the approvals nobody finished, and queues the others again in case their message was lost. */
   async sweep(): Promise<void> {
+    await this.recordLateApprovals()
     const open = await CollectionEvent.findOpenApprovalRequests()
     if (open.length === 0) {
       return
@@ -321,6 +323,30 @@ export class AutoApprovalService {
     }
     if (isSomeoneWaiting) {
       await this.wakeJob()
+    }
+  }
+
+  /** An approval can go through on chain and be taken as failed because the graph was behind. */
+  private async recordLateApprovals(): Promise<void> {
+    const failed = await CollectionEvent.findFailedApprovalRequests(
+      new Date(Date.now() - LATE_APPROVAL_WINDOW_MS)
+    )
+    for (const { collection_id, payload } of failed) {
+      try {
+        const { request, collection } = await this.findRequest(
+          collection_id,
+          payload.approvalId as string
+        )
+        if (await this.isLive(request, collection)) {
+          await this.finish(request)
+        }
+      } catch (error) {
+        logger.error(
+          `Error checking the failed approval of collection ${collection_id}: ${
+            (error as Error).message
+          }`
+        )
+      }
     }
   }
 

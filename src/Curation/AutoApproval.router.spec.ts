@@ -5,6 +5,7 @@ import { createAuthChainHeaders, createPayload } from '@dcl/crypto-middleware'
 import { buildURL } from '../../spec/utils'
 import { app } from '../server'
 import { AutoApprovalService } from './AutoApproval.service'
+import { hashBody } from './AutoApproval.types'
 import {
   ApprovalNotFoundError,
   ApprovalStoppedError,
@@ -21,9 +22,16 @@ async function sign(
   method: string,
   path: string,
   wallet = approver,
-  timestamp = Date.now()
+  timestamp = Date.now(),
+  body?: unknown
 ) {
-  const payload = createPayload(method, buildURL(path), String(timestamp), '{}')
+  const metadata = body ? { bodyHash: hashBody(JSON.stringify(body)) } : {}
+  const payload = createPayload(
+    method,
+    buildURL(path),
+    String(timestamp),
+    JSON.stringify(metadata)
+  )
   return createAuthChainHeaders(
     Authenticator.createSimpleAuthChain(
       payload,
@@ -31,7 +39,7 @@ async function sign(
       await wallet.signMessage(payload)
     ),
     timestamp,
-    {}
+    metadata
   )
 }
 
@@ -67,7 +75,12 @@ describe('AutoApproval router', () => {
   it('should take its result', async () => {
     await server
       .post(buildURL(`${url}/result`))
-      .set(await sign('post', `${url}/result`))
+      .set(
+        await sign('post', `${url}/result`, approver, Date.now(), {
+          status: 'failed',
+          detail: 'reverted',
+        })
+      )
       .send({ status: 'failed', detail: 'reverted' })
       .expect(204)
     expect(handleResult).toHaveBeenCalledWith('collection-1', 'approval-1', {
@@ -76,10 +89,27 @@ describe('AutoApproval router', () => {
     })
   })
 
+  it('should refuse a result other than the signed one', async () => {
+    await server
+      .post(buildURL(`${url}/result`))
+      .set(
+        await sign('post', `${url}/result`, approver, Date.now(), {
+          status: 'approved',
+        })
+      )
+      .send({ status: 'failed' })
+      .expect(401)
+    expect(handleResult).not.toHaveBeenCalled()
+  })
+
   it('should refuse a malformed result', async () => {
     await server
       .post(buildURL(`${url}/result`))
-      .set(await sign('post', `${url}/result`))
+      .set(
+        await sign('post', `${url}/result`, approver, Date.now(), {
+          status: 'maybe',
+        })
+      )
       .send({ status: 'maybe' })
       .expect(400)
     expect(handleResult).not.toHaveBeenCalled()

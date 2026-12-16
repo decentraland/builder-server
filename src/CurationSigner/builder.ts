@@ -6,6 +6,7 @@ import {
   ApprovalPlan,
   ApprovalResult,
 } from '../Curation/AutoApproval.types'
+import { hashBody } from '../Curation/AutoApproval.types'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { WalletSigner } from './kmsSigner'
 
@@ -34,7 +35,9 @@ export class BuilderClient {
     body?: unknown
   ): Promise<Response> {
     const timestamp = Date.now()
-    const metadata = {}
+    const content = body === undefined ? undefined : JSON.stringify(body)
+    const metadata =
+      content === undefined ? {} : { bodyHash: hashBody(content) }
     const payload = createPayload(
       method,
       path,
@@ -52,7 +55,7 @@ export class BuilderClient {
         'Content-Type': 'application/json',
         ...createAuthChainHeaders(authChain, timestamp, metadata),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: content,
       timeout: REQUEST_TIMEOUT_MS,
     })
     if (response.ok) {

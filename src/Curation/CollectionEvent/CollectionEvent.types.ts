@@ -6,6 +6,7 @@ export enum CollectionEventType {
   REVIEW_AUTOMATED_REJECTED = 'review.automated_rejected',
   REVIEW_AUTOMATED_ERROR = 'review.automated_error',
   REVIEW_APPEAL_REQUESTED = 'review.appeal_requested',
+  REVIEW_APPROVAL_REQUESTED = 'review.approval_requested',
   REVIEW_ASSIGNED = 'review.assigned',
   REVIEW_APPROVED = 'review.approved',
   REVIEW_REJECTED = 'review.rejected',

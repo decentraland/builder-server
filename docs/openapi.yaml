@@ -1324,6 +1324,93 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /collections/{id}/approvals/{approvalId}:
+    get:
+      operationId: getApprovalPlan
+      tags: [Curations]
+      summary: Get what an automatic approval puts live
+      description: |
+        What the approval job has to approve right now: the validator's signed verdict and each item as it is now. Only
+        the approver's wallet can call it, with a signature at most 5 minutes old.
+      security:
+        - SignedFetch: []
+      parameters:
+        - $ref: '#/components/parameters/CollectionId'
+        - name: approvalId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The approval plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/ApprovalPlan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The approval must not go on; `data.reason` says why
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /collections/{id}/approvals/{approvalId}/result:
+    post:
+      operationId: receiveApprovalResult
+      tags: [Curations]
+      summary: Receive the result of an automatic approval
+      description: |
+        Ends an automatic approval. An `approved` one is only recorded when the graph shows it; a `failed` one hands the
+        collection to a curator. Results of an approval the review moved on from are accepted and ignored.
+      security:
+        - SignedFetch: []
+      parameters:
+        - $ref: '#/components/parameters/CollectionId'
+        - name: approvalId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [approved, failed]
+                detail:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '204':
+          description: Result received
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          description: The graph does not show the approval yet, or the collection is busy; retry shortly
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /collections/{id}/itemCurations:
     get:
       operationId: getCollectionItemCurations
@@ -2712,6 +2799,57 @@ components:
         data:
           $ref: '#/components/schemas/CollectionCuration'
 
+    ApprovalPlan:
+      type: object
+      properties:
+        approvalId:
+          type: string
+        validationId:
+          type: string
+        collectionId:
+          type: string
+          format: uuid
+        contractAddress:
+          type: string
+        isApproved:
+          type: boolean
+          description: Whether the graph has the collection as approved
+        attestation:
+          type: object
+          description: The verdict as the validator signed it
+          properties:
+            payload:
+              type: string
+            signature:
+              type: string
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              itemId:
+                type: string
+                format: uuid
+              tokenId:
+                type: string
+              type:
+                type: string
+                enum: [wearable, emote]
+              contentHash:
+                type: string
+              indexedContentHash:
+                type: string
+                description: The hash the graph has for the item
+              metadata:
+                type: object
+                description: The Catalyst entity's metadata
+              contents:
+                type: object
+                additionalProperties:
+                  type: string
+              hasProps:
+                type: boolean
+
     CollectionEventType:
       type: string
       enum:
@@ -2722,6 +2860,7 @@ components:
         - review.automated_rejected
         - review.automated_error
         - review.appeal_requested
+        - review.approval_requested
         - review.assigned
         - review.approved
         - review.rejected
@@ -2753,9 +2892,10 @@ components:
             `review.automated_passed` / `review.automated_rejected` / `review.automated_error` hold the validation result,
             `review.automated_error` may also be `{ reason: "sweep_exhausted", validationId }`,
             `review.human_required` holds `{ reason: "third_party" }`, `{ reason: "limit_reached" }`, `{ reason: "unsupported_items", validationId, rulesVersion, items }` with the result of every item validated
-            or `{ reason: "validator_error", validationId, rulesVersion, items }`,
+            `{ reason: "validator_error", validationId, rulesVersion, items }`, or `{ reason: "approval_failed", approvalId, detail }` (`detail` only for Committee members),
+            `review.approval_requested` holds `{ approvalId, validationId, itemIds }`,
             `review.appeal_requested` holds `{ note }`, `review.assigned` holds `{ assignee }`,
-            `review.approved` holds `{ note? }`, `review.rejected` holds `{ rejectionReasons, rejectionMessage }`,
+            `review.approved` holds `{ note? }`, or `{ approvalId }` when the validator's pass was approved automatically, `review.rejected` holds `{ rejectionReasons, rejectionMessage }`,
             `changes.submitted` holds `{ itemIds, note? }`, `review.comment` holds `{ message, itemId? }`.
         created_at:
           type: string

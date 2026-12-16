@@ -84,6 +84,25 @@ export class CommentItemNotInCollectionError extends Error {
   }
 }
 
+export class ApprovalNotFoundError extends Error {
+  constructor(public id: string) {
+    super('The approval does not exist')
+  }
+}
+
+/** The approval must not go on; the reason is for the curators. */
+export class ApprovalStoppedError extends Error {
+  constructor(public id: string, public reason: string) {
+    super(`The approval can't go on: ${reason}`)
+  }
+}
+
+export class ApprovalNotConfirmedError extends Error {
+  constructor(public id: string) {
+    super('The graph does not show the approval yet')
+  }
+}
+
 /** Maps the service's expected failures to HTTP answers; anything else is rethrown. */
 export function toAutoCurationHTTPError(error: unknown, id: string): unknown {
   if (error instanceof CommentItemNotInCollectionError) {
@@ -92,6 +111,19 @@ export function toAutoCurationHTTPError(error: unknown, id: string): unknown {
       { id, itemId: error.itemId },
       STATUS_CODES.badRequest
     )
+  }
+  if (error instanceof ApprovalNotFoundError) {
+    return new HTTPError(error.message, { id }, STATUS_CODES.notFound)
+  }
+  if (error instanceof ApprovalStoppedError) {
+    return new HTTPError(
+      error.message,
+      { id, reason: error.reason },
+      STATUS_CODES.conflict
+    )
+  }
+  if (error instanceof ApprovalNotConfirmedError) {
+    return new HTTPError(error.message, { id }, STATUS_CODES.serviceUnavailable)
   }
   if (error instanceof ValidationInProgressError) {
     return new HTTPError(error.message, { id }, STATUS_CODES.conflict)

@@ -1,0 +1,167 @@
+import fetch from 'node-fetch'
+import { Contract, ethers, utils } from 'ethers'
+import { ContractName, getContract } from 'decentraland-transactions'
+import { WalletSigner } from './kmsSigner'
+
+const RECEIPT_TIMEOUT_MS = 5 * 60 * 1000
+const RELAYER_TIMEOUT_MS = 2 * 60 * 1000
+
+const META_TRANSACTION_TYPES = {
+  MetaTransaction: [
+    { name: 'nonce', type: 'uint256' },
+    { name: 'from', type: 'address' },
+    { name: 'functionSignature', type: 'bytes' },
+  ],
+}
+const COMMITTEE_INTERFACE = new utils.Interface([
+  'function getNonce(address user) view returns (uint256)',
+  'function manageCollection(address collectionManager, address forwarder, address collection, bytes[] data)',
+  'function executeMetaTransaction(address userAddress, bytes functionSignature, bytes32 sigR, bytes32 sigS, uint8 sigV) payable returns (bytes)',
+])
+const COLLECTION_INTERFACE = new utils.Interface([
+  'function isApproved() view returns (bool)',
+  'function itemsCount() view returns (uint256)',
+  'function items(uint256) view returns (string rarity, uint256 maxSupply, uint256 totalSupply, uint256 price, address beneficiary, string metadata, string contentHash)',
+  'function setApproved(bool value)',
+  'function rescueItems(uint256[] itemIds, string[] contentHashes, string[] metadatas)',
+])
+
+export type OnChainCollection = {
+  isApproved: boolean
+  /** The content hash of every item, by token id. */
+  contentHashes: Map<string, string>
+}
+
+export type RescueEntry = {
+  tokenId: string
+  contentHash: string
+  metadata: string
+}
+
+/**
+ * Reads the collection from the chain, and writes to it as a member of the Curators Committee. The wallet holds no
+ * funds: Decentraland's relayer pays for what it signs.
+ */
+export class CommitteeChain {
+  constructor(
+    private provider: ethers.providers.BaseProvider,
+    private signer: WalletSigner,
+    private chainId: number,
+    private relayerUrl: string
+  ) {}
+
+  async readCollection(address: string): Promise<OnChainCollection> {
+    const contract = new Contract(address, COLLECTION_INTERFACE, this.provider)
+    const [isApproved, itemsCount] = await Promise.all([
+      contract.isApproved() as Promise<boolean>,
+      contract.itemsCount() as Promise<ethers.BigNumber>,
+    ])
+    const contentHashes = new Map<string, string>()
+    for (let tokenId = 0; tokenId < itemsCount.toNumber(); tokenId++) {
+      const item = await contract.items(tokenId)
+      contentHashes.set(String(tokenId), item.contentHash)
+    }
+    return { isApproved, contentHashes }
+  }
+
+  rescueItems(address: string, entries: RescueEntry[]): Promise<void> {
+    return this.manageCollection(
+      address,
+      COLLECTION_INTERFACE.encodeFunctionData('rescueItems', [
+        entries.map((entry) => entry.tokenId),
+        entries.map((entry) => entry.contentHash),
+        entries.map((entry) => entry.metadata),
+      ])
+    )
+  }
+
+  approve(address: string): Promise<void> {
+    return this.manageCollection(
+      address,
+      COLLECTION_INTERFACE.encodeFunctionData('setApproved', [true])
+    )
+  }
+
+  private async manageCollection(address: string, call: string): Promise<void> {
+    const committee = getContract(ContractName.Committee, this.chainId)
+    const from = await this.signer.getAddress()
+    const contract = new Contract(
+      committee.address,
+      COMMITTEE_INTERFACE,
+      this.provider
+    )
+    const args = [
+      getContract(ContractName.CollectionManager, this.chainId).address,
+      getContract(ContractName.Forwarder, this.chainId).address,
+      address,
+      [call],
+    ]
+    // The relayer only says that a transaction would fail; simulated here, the contract says why.
+    await contract.callStatic.manageCollection(...args, { from })
+
+    const functionSignature = COMMITTEE_INTERFACE.encodeFunctionData(
+      'manageCollection',
+      args
+    )
+    const nonce = await contract.getNonce(from)
+    const { r, s, v } = utils.splitSignature(
+      await this.signer.signTypedData(
+        {
+          name: committee.name,
+          version: committee.version,
+          verifyingContract: committee.address,
+          salt: utils.hexZeroPad(utils.hexlify(this.chainId), 32),
+        },
+        META_TRANSACTION_TYPES,
+        { nonce, from, functionSignature }
+      )
+    )
+    const txHash = await this.relay(
+      from,
+      committee.address,
+      COMMITTEE_INTERFACE.encodeFunctionData('executeMetaTransaction', [
+        from,
+        functionSignature,
+        r,
+        s,
+        v,
+      ])
+    )
+    const receipt = await this.provider.waitForTransaction(
+      txHash,
+      1,
+      RECEIPT_TIMEOUT_MS
+    )
+    if (receipt.status !== 1) {
+      throw new Error(`the transaction ${txHash} reverted`)
+    }
+  }
+
+  private async relay(
+    from: string,
+    contract: string,
+    data: string
+  ): Promise<string> {
+    const response = await fetch(`${this.relayerUrl}/transactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactionData: { from, params: [contract, data] },
+      }),
+      timeout: RELAYER_TIMEOUT_MS,
+    })
+    const body = (await response.json().catch(() => ({}))) as {
+      ok?: boolean
+      message?: string
+      txHash?: string
+    }
+    if (!response.ok || body.ok === false || !body.txHash) {
+      throw new Error(
+        `the relayer refused the transaction (${response.status}): ${
+          body.message ?? 'no reason given'
+        }`
+      )
+    }
+    return body.txHash
+  }
+}

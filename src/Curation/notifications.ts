@@ -5,6 +5,7 @@ import {
   collectionLink as link,
   describeAddress,
   escapeSlackText,
+  toOneLine,
 } from './slack'
 import { postToCurationThread, ThreadPlacement } from './slackThreads'
 
@@ -106,6 +107,25 @@ export const curationNotifications = {
       const emoji = verdict === CurationStatus.APPROVED ? '✅' : '❌'
       return `${emoji} ${link(collection)} was ${verdict} by ${curator}.`
     })
+  },
+
+  async approvedAutomatically(collectionId: string): Promise<void> {
+    await postToCurationThread(
+      collectionId,
+      async (collection) => `✅ ${link(collection)} was approved automatically.`
+    )
+  },
+
+  async approvalFailed(collectionId: string, detail: string): Promise<void> {
+    await postToCurationThread(
+      collectionId,
+      async (collection) =>
+        `⚠️ The automatic approval of ${link(
+          collection
+        )} stopped (${escapeSlackText(
+          toOneLine(detail)
+        )}). It needs a curator, whose approval picks up where it stopped.`
+    )
   },
 
   /** A creator wrote on the review timeline. Every line of the message is quoted, so none can pass as a channel line. */

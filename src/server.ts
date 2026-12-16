@@ -8,6 +8,7 @@ import { ProjectRouter } from './Project'
 import { ItemRouter } from './Item'
 import { CollectionRouter } from './Collection'
 import {
+  AutoApprovalRouter,
   AutoCurationRouter,
   CurationRouter,
   startAutoCurationSweep,
@@ -46,6 +47,7 @@ new ItemRouter(app).mount()
 new CollectionRouter(app).mount()
 new CurationRouter(app).mount()
 new AutoCurationRouter(app).mount()
+new AutoApprovalRouter(app).mount()
 new CommitteeRouter(app).mount()
 new ThirdPartyRouter(app).mount()
 new RarityRouter(app).mount()

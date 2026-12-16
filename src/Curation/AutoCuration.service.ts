@@ -3,6 +3,7 @@ import { createConsoleLogComponent } from '@well-known-components/logger'
 import { env, utils } from 'decentraland-commons'
 import { isFeatureFlagEnabled } from '../utils/features'
 import { isTPCollection } from '../utils/urn'
+import { getStartOfTodayUTC } from '../utils/dates'
 import { Collection } from '../Collection/Collection.model'
 import { CollectionAttributes } from '../Collection/Collection.types'
 import { Item } from '../Item/Item.model'
@@ -43,6 +44,7 @@ import {
   syncCurationThread,
 } from './slackThreads'
 import { withCollectionLock } from './collectionLock'
+import { AutoApprovalService } from './AutoApproval.service'
 import {
   MAX_VALIDATION_ITEMS,
   CollectionEventsPage,
@@ -95,6 +97,9 @@ const VERDICT_EVENT_TYPE_BY_VERDICT: Record<
 const CURATOR_DECIDES_NOTICE =
   'A curator rejected it before, so a curator decides.'
 
+const READY_FOR_CURATOR_NOTICE = 'It is ready for a curator approval.'
+const APPROVING_NOTICE = 'It is being approved automatically.'
+
 const logger = createConsoleLogComponent().getLogger('AutoCuration')
 let warnedMissingTopic = false
 
@@ -126,12 +131,6 @@ export type SubmittedChanges = {
 }
 
 export const LIMIT_REACHED_REASON = 'limit_reached'
-
-export function getStartOfTodayUTC(now = new Date()): Date {
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  )
-}
 
 /** Counts the automated reviews a creator used: every start that is not a sweep re-send, an edit run or a request that was never sent. */
 export function countValidationAttempts(
@@ -169,6 +168,7 @@ export function redactCollectionEvent(
   const payload = utils.omit<Record<string, unknown>>(event.payload, [
     'validationId',
     'attestation',
+    'detail',
   ])
   if (Array.isArray(payload.items)) {
     payload.items = payload.items.map((item) =>
@@ -179,6 +179,8 @@ export function redactCollectionEvent(
 }
 
 export class AutoCurationService {
+  constructor(private approvals = new AutoApprovalService()) {}
+
   /** The flag, as long as there is a topic to publish on: without one every trigger would only alert curators. */
   async isEnabled(): Promise<boolean> {
     if (!(await isFeatureFlagEnabled(AUTO_CURATION_FEATURE_FLAG))) {
@@ -498,12 +500,33 @@ export class AutoCurationService {
     const notices = await withCollectionLock(collectionId, () =>
       this.doHandleValidationResult(collectionId, result)
     )
+    if (result.verdict === 'passed') {
+      await this.requestApproval(collectionId, result.validationId, notices)
+    }
     await sendNotices(notices)
     // A rejection that acts has no notice of its own (the validator's run summary says it in the thread); a notice
     // syncs by itself.
     if (!notices.some((notice) => notice.collectionId === collectionId)) {
       void syncCurationThread(collectionId)
     }
+  }
+
+  /** Asks for the approval of a pass that can do without a curator, and says in its notice what comes next. */
+  private async requestApproval(
+    collectionId: string,
+    validationId: string,
+    notices: CurationNotice[]
+  ): Promise<void> {
+    const approval = await this.approvals.request(collectionId, validationId)
+    const notice = notices.find(
+      (notice) => notice.collectionId === collectionId
+    )
+    if (!approval || !notice) {
+      return
+    }
+    notice.text = approval.requested
+      ? notice.text.replace(READY_FOR_CURATOR_NOTICE, APPROVING_NOTICE)
+      : `${notice.text} It is not approved automatically: ${approval.reason}.`
   }
 
   async getEvents(
@@ -1010,7 +1033,7 @@ export class AutoCurationService {
               )}. ${
                 informational
                   ? CURATOR_DECIDES_NOTICE
-                  : 'It is ready for a curator approval.'
+                  : READY_FOR_CURATOR_NOTICE
               }`,
         })
         break
@@ -1434,6 +1457,14 @@ export class AutoCurationService {
    * after it: their decision ends the review, whatever the validator answers later.
    */
   private async isValidationInProgress(collectionId: string): Promise<boolean> {
+    const stage = await CollectionEvent.findLatestByCollectionIdAndTypes(
+      collectionId,
+      REVIEW_STAGE_EVENT_TYPES
+    )
+    // The pass is being approved on-chain: what it approves must not change under it.
+    if (stage?.type === CollectionEventType.REVIEW_APPROVAL_REQUESTED) {
+      return true
+    }
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED

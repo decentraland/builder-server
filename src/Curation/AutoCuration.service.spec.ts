@@ -9,6 +9,7 @@ import { Item } from '../Item/Item.model'
 import { ItemAttributes } from '../Item/Item.types'
 import { collectionAPI } from '../ethereum/api/collection'
 import { isFeatureFlagEnabled } from '../utils/features'
+import { AutoApprovalService } from './AutoApproval.service'
 import { CollectionCuration } from './CollectionCuration'
 import {
   CollectionEvent,
@@ -49,12 +50,12 @@ import {
   AUTO_CURATION_FEATURE_FLAG,
   AutoCurationService,
   countValidationAttempts,
-  getStartOfTodayUTC,
   MAX_SWEEP_RESENDS,
   STALE_VALIDATION_MS,
   SubmittedChanges,
   SWEEP_LOOKBACK_MS,
 } from './AutoCuration.service'
+import { getStartOfTodayUTC } from '../utils/dates'
 
 jest.mock('../utils/features')
 jest.mock('../Collection/Collection.model')
@@ -63,6 +64,7 @@ jest.mock('../ethereum/api/collection')
 jest.mock('./CollectionEvent/CollectionEvent.model')
 jest.mock('./CollectionCuration/CollectionCuration.model')
 jest.mock('./notifications')
+jest.mock('./AutoApproval.service')
 jest.mock('../Item/hashes', () => ({
   ...jest.requireActual('../Item/hashes'),
   calculateItemContentHash: jest.fn(),
@@ -1188,6 +1190,51 @@ describe('AutoCurationService', () => {
         expect(mockSyncThread).not.toHaveBeenCalled()
       })
 
+      describe('and automatic approvals are on', () => {
+        const mockRequest = AutoApprovalService.prototype.request as jest.Mock
+
+        it('should say that it is being approved', async () => {
+          mockRequest.mockResolvedValue({ requested: true })
+
+          await service.handleValidationResult(dbCollectionMock.id, result)
+
+          expect(mockRequest).toHaveBeenCalledWith(
+            dbCollectionMock.id,
+            'latestValidation'
+          )
+          expect(mockNotifySlack).toHaveBeenCalledTimes(1)
+          expect(mockNotifySlack).toHaveBeenCalledWith(
+            dbCollectionMock.id,
+            expect.stringContaining('It is being approved automatically.')
+          )
+        })
+
+        it('should tell the curators why it needs them', async () => {
+          mockRequest.mockResolvedValue({
+            requested: false,
+            reason: 'it changes a smart wearable',
+          })
+
+          await service.handleValidationResult(dbCollectionMock.id, result)
+
+          expect(mockNotifySlack).toHaveBeenCalledWith(
+            dbCollectionMock.id,
+            expect.stringMatching(
+              /ready for a curator approval.*it changes a smart wearable/
+            )
+          )
+        })
+
+        it('should not ask to approve a rejection', async () => {
+          await service.handleValidationResult(dbCollectionMock.id, {
+            ...result,
+            verdict: 'rejected',
+          })
+
+          expect(mockRequest).not.toHaveBeenCalled()
+        })
+      })
+
       describe("and the request is still the validator's earlier rejection", () => {
         beforeEach(() => {
           mockFindLatestCuration.mockResolvedValue({
@@ -2161,6 +2208,19 @@ describe('AutoCurationService', () => {
           CollectionEventType.REVIEW_APPROVED,
           CollectionEventType.REVIEW_REJECTED,
         ])
+      })
+    })
+
+    describe('and the last pass is being approved automatically', () => {
+      it('should refuse the request, so what is approved does not change', async () => {
+        mockFindLatestEventByTypes.mockResolvedValue(
+          buildEvent(CollectionEventType.REVIEW_APPROVAL_REQUESTED)
+        )
+
+        await expect(submit(CurationStatus.APPROVED)).rejects.toThrow(
+          ValidationInProgressError
+        )
+        expect(mockRecordEvent).not.toHaveBeenCalled()
       })
     })
 

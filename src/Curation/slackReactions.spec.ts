@@ -47,6 +47,19 @@ describe('when picking the reactions of a review thread', () => {
     })
   })
 
+  describe('and the collection is being approved automatically', () => {
+    it('should not ask for a curator', () => {
+      expect(
+        pickCurationReactions({
+          ...running,
+          curation: pending,
+          verdict: verdict(CollectionEventType.REVIEW_AUTOMATED_PASSED),
+          isBeingApproved: true,
+        })
+      ).toEqual(['large_green_circle'])
+    })
+  })
+
   describe('and the collection has no request at all', () => {
     it('should pick none', () => {
       expect(pickCurationReactions({})).toEqual([])

@@ -1,4 +1,5 @@
 import { db } from '../database'
+import { AutoApprovalService } from './AutoApproval.service'
 import { AutoCurationService } from './AutoCuration.service'
 
 export const SWEEP_INTERVAL_MS = 10 * 60 * 1000
@@ -9,20 +10,24 @@ export const SWEEP_LOCK_KEY = 20260929
 let isSweeping = false
 
 export async function runAutoCurationSweep(
-  service: AutoCurationService
+  service: AutoCurationService,
+  approvals = new AutoApprovalService()
 ): Promise<boolean> {
   if (isSweeping) {
     return false
   }
   isSweeping = true
   try {
-    return await sweepUnderLock(service)
+    return await sweepUnderLock(service, approvals)
   } finally {
     isSweeping = false
   }
 }
 
-async function sweepUnderLock(service: AutoCurationService): Promise<boolean> {
+async function sweepUnderLock(
+  service: AutoCurationService,
+  approvals: AutoApprovalService
+): Promise<boolean> {
   const [lock] = (await db.query('SELECT pg_try_advisory_lock($1) AS locked', [
     SWEEP_LOCK_KEY,
   ])) as { locked: boolean }[]
@@ -31,11 +36,12 @@ async function sweepUnderLock(service: AutoCurationService): Promise<boolean> {
   }
 
   try {
-    // Each step runs whatever the other did; the first failure is reported once both ran.
+    // Each step runs whatever the others did; the first failure is reported once all ran.
     let failure: unknown
     for (const step of [
       () => service.sweepStaleValidations(),
       () => service.revalidateEditedCollections(),
+      () => approvals.sweep(),
     ]) {
       try {
         await step()

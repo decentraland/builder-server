@@ -42,6 +42,7 @@ function buildManifest(itemCount: number): ValidationManifest {
   return {
     validationId: uuidv4(),
     collectionId: dbCollectionMock.id,
+    collectionName: 'Nice hats',
     items: Array.from({ length: itemCount }, () => ({
       itemId: uuidv4(),
       contentHash: 'bafkreiexample123',

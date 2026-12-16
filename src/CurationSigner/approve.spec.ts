@@ -5,12 +5,14 @@ import {
   ApprovalPlanItem,
 } from '../Curation/AutoApproval.types'
 import { approveCollection } from './approve'
+import { OnChainCollection } from './chain'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { getOnChainMetadata } from './itemMetadata'
 import { JobDeps, RETRY_DELAYS_MS, runJob } from './job'
 import { hashEntity } from './verdict'
 import { parseMessage } from './workQueue'
 
+const BASE_URI = 'https://peer.example.com/lambdas/collections/standard/erc721/'
 const SECRET = 'verdict-secret-example123'
 const CONTRACT = '0x00000000000000000000000000000000000000aa'
 const MALE = 'urn:decentraland:off-chain:base-avatars:BaseMale'
@@ -52,6 +54,7 @@ function attest(items: ApprovalPlanItem[], changes = {}, secret = SECRET) {
     version: 1,
     validationId: 'validation-1',
     collectionId: message.collectionId,
+    collectionName: 'Nice hats',
     items: items.map(({ itemId, contentHash }) => ({ itemId, contentHash })),
     expiresAt: Date.now() + 60000,
     ...changes,
@@ -66,14 +69,13 @@ function attest(items: ApprovalPlanItem[], changes = {}, secret = SECRET) {
 
 describe('the approval job', () => {
   let plan: ApprovalPlan
-  let onChain: { isApproved: boolean; contentHashes: Map<string, string> }
+  let onChain: OnChainCollection
   let deployed: Set<string>
   let steps: string[]
   let deps: jest.Mocked<JobDeps['builder']> & any
   let jobDeps: JobDeps & { queue: any; builder: any; chain: any; catalyst: any }
 
   const index = () => {
-    plan.isApproved = onChain.isApproved
     for (const item of plan.items) {
       item.indexedContentHash = onChain.contentHashes.get(item.tokenId) ?? ''
     }
@@ -86,11 +88,14 @@ describe('the approval job', () => {
       validationId: 'validation-1',
       collectionId: message.collectionId,
       contractAddress: CONTRACT,
-      isApproved: false,
+      wasApproved: false,
       attestation: attest(items),
       items,
     }
     onChain = {
+      name: 'Nice hats',
+      symbol: 'DCL-NCHTS',
+      baseURI: BASE_URI,
       isApproved: false,
       contentHashes: new Map([
         ['0', ''],
@@ -102,6 +107,7 @@ describe('the approval job', () => {
     const queued = [{ receiptHandle: 'receipt', message }]
     jobDeps = {
       verdictSecret: SECRET,
+      collectionBaseURI: BASE_URI,
       log: jest.fn(),
       sleep: jest.fn(async () => undefined),
       shouldStop: () => false,
@@ -119,7 +125,7 @@ describe('the approval job', () => {
       },
       chain: {
         readCollection: jest.fn(async () => ({
-          isApproved: onChain.isApproved,
+          ...onChain,
           contentHashes: new Map(onChain.contentHashes),
         })),
         rescueItems: jest.fn(async (_: string, entries: any[]) => {
@@ -189,6 +195,19 @@ describe('the approval job', () => {
       expect(jobDeps.chain.approve).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['name', 'Free airdrop', 'name was not validated'],
+      ['symbol', 'DCL-FREE', 'symbol is not'],
+      ['baseURI', 'https://evil.example.com/', 'not served by Decentraland'],
+    ])(
+      'should sign nothing when its %s on chain is another',
+      async (field, value, expected) => {
+        Object.assign(onChain, { [field]: value })
+        await expect(approveCollection(message, deps)).rejects.toThrow(expected)
+        expect(steps).toEqual([])
+      }
+    )
+
     it('should not open it when another item is on chain', async () => {
       onChain.contentHashes.set('2', '')
       await expect(approveCollection(message, deps)).rejects.toThrow(
@@ -198,7 +217,44 @@ describe('the approval job', () => {
     })
   })
 
+  describe('when the collection is open and the Builder has to confirm it', () => {
+    it('should wait for the graph without asking for the plan again', async () => {
+      jobDeps.builder.sendResult
+        .mockRejectedValueOnce(new Error('503'))
+        .mockRejectedValueOnce(new Error('503'))
+      jobDeps.chain.approve.mockImplementation(async () => {
+        onChain.isApproved = true
+        jobDeps.builder.getPlan.mockRejectedValue(
+          new ApprovalRefusedError('an item changed')
+        )
+      })
+      await approveCollection(message, deps)
+      expect(jobDeps.builder.sendResult).toHaveBeenCalledTimes(3)
+    })
+
+    it('should not open it again when it is never confirmed', async () => {
+      jobDeps.builder.sendResult.mockRejectedValue(new Error('503'))
+      await runJob(jobDeps)
+      expect(jobDeps.chain.approve).toHaveBeenCalledTimes(1)
+      expect(jobDeps.builder.sendResult).toHaveBeenLastCalledWith(
+        message,
+        expect.objectContaining({ status: 'failed' })
+      )
+    })
+  })
+
   describe('when approving changes to a live collection', () => {
+    beforeEach(() => {
+      plan.wasApproved = true
+    })
+
+    it('should not open it again when a curator disabled it', async () => {
+      await expect(approveCollection(message, deps)).rejects.toThrow(
+        'a curator disabled it'
+      )
+      expect(steps).toEqual([])
+    })
+
     it('should leave the other items and the approval alone', async () => {
       onChain.isApproved = true
       onChain.contentHashes.set('2', 'live')

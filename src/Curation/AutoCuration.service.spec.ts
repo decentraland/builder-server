@@ -785,6 +785,7 @@ describe('AutoCurationService', () => {
         expect(mockSendValidation).toHaveBeenCalledWith({
           validationId: expect.not.stringMatching(/^previousValidation$/),
           collectionId: dbCollectionMock.id,
+          collectionName: dbCollectionMock.name,
           items: [
             {
               itemId: item.id,
@@ -3288,6 +3289,22 @@ describe('AutoCurationService', () => {
         await service.revalidateEditedCollections()
 
         expect(mockSendValidation).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('and its automatic approval stopped, as an edit makes it do', () => {
+      beforeEach(() => {
+        mockFindLatestEventByTypes.mockResolvedValue(
+          buildEvent(CollectionEventType.REVIEW_HUMAN_REQUIRED, {
+            reason: 'approval_failed',
+          })
+        )
+      })
+
+      it('should validate the edit, so a curator does not decide on a verdict about other files', async () => {
+        await service.revalidateEditedCollections()
+
+        expect(mockSendValidation).toHaveBeenCalledTimes(1)
       })
     })
 

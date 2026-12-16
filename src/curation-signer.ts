@@ -30,6 +30,7 @@ async function main() {
 
   const chainId = getMappedChainIdForCurrentChainName()
   const builderUrl = requireEnv('BUILDER_API_URL')
+  const peerUrl = requireEnv('PEER_URL')
   const fetcher = createFetchComponent()
   const signer = new KmsSigner(requireEnv('KMS_KEY_ID'))
   const provider = new ethers.providers.StaticJsonRpcProvider(
@@ -54,7 +55,7 @@ async function main() {
     ),
     catalyst: new CatalystDeployer(
       createContentClient({
-        url: `${requireEnv('PEER_URL')}/content`,
+        url: `${peerUrl}/content`,
         fetcher,
       }),
       fetcher,
@@ -62,6 +63,7 @@ async function main() {
       `${builderUrl}/v1/storage/contents`
     ),
     verdictSecret: requireEnv('VERDICT_SIGNING_SECRET'),
+    collectionBaseURI: `${peerUrl}/lambdas/collections/standard/erc721/`,
     log: (message) => console.log(message),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     shouldStop: () => isStopping,

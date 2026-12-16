@@ -5,30 +5,36 @@ separate job, which is the only one that can use the wallet, checks the validato
 
 ## Flow
 
-1. The validator's `passed` result arrives with an `attestation`: the content hash of each item it judged, signed with a
-   secret this server does not have.
+1. The validator's `passed` result arrives with an `attestation`: the collection's name and the content hash of each
+   item it judged, signed with a secret this server does not have.
 2. The server records `review.approval_requested` if the pass covers everything that would go live (the rules are in
    [database-schemas.md](./database-schemas.md), "Automatic approval"), puts `{ version, approvalId, collectionId }` in
    the FIFO work queue and a message in the trigger queue, which starts the job.
 3. The job (`src/curation-signer.ts`) asks for the plan, `GET /collections/:id/approvals/:approvalId`, and verifies it:
    the signature, its expiration, and that each item's files and texts hash to what was signed, for that contract and
-   token. Opening a collection for minting puts all its items live, so it reads them from the chain and refuses if any is
-   missing from the plan.
+   token. Opening a collection for minting puts all of it live, so it reads the chain and refuses if an item is missing
+   from the plan, the name is not the signed one, or the symbol or the metadata's address are not the ones the
+   creators' site writes.
 4. It follows the order of a curator's approval: `rescueItems` (the new hashes), wait for the graph, deploy to the
    Catalyst, `setApproved(true)`. It asks for the plan again before opening the collection, so a curator's rejection or
-   the flag stop it. Steps already done are skipped, so a second attempt resumes the first.
-5. It posts the result. The server records `review.approved` only once the graph shows it.
+   the flag stop it. A collection that was open when the approval was requested is never opened again: if it no longer
+   is, a curator disabled it. Steps already done are skipped, so a second attempt resumes the first.
+5. It posts the result until the server takes it, which is once the graph shows the approval. From then on an edit or a
+   decision doesn't undo it; if a curator rejected the collection in the last seconds, Slack says that it is live.
 
 Anything else ends in `review.human_required` with `reason: 'approval_failed'` and a Slack notice: a refusal at once, a
 network, relayer or Catalyst failure after four attempts, and silence after 6 hours. A curator's approval resumes
-whatever was left halfway.
+whatever was left halfway. An item edited meanwhile stops the approval too, and the sweep validates it again.
+
+Only a decision stops an approval: assigning a curator doesn't, as it doesn't stop a validator's verdict.
 
 The wallet is a member of the Curators Committee and holds no funds: it signs meta-transactions that Decentraland's
 relayer pays for. Approvals run one at a time (one FIFO message group), so its nonces never collide.
 
 ## Configuration
 
-The server needs all of these, and the `builder-automatic-approval` flag, which is also the kill switch:
+The server needs all of these, the review flow's flags, and the `builder-automatic-approval` flag, which
+is also the kill switch:
 
 | Variable                     |                                                               |
 | ---------------------------- | ------------------------------------------------------------- |
@@ -36,7 +42,7 @@ The server needs all of these, and the `builder-automatic-approval` flag, which 
 | `APPROVAL_TRIGGER_QUEUE_URL` | Queue that starts the job                                     |
 | `CURATION_APPROVER_ADDRESS`  | The wallet's address, the only one the job's endpoints answer |
 
-The job runs from the same image with `node ./dist/src/curation-signer.js`. It uses no database:
+The job runs from the same image. Its task has to override the entry point (`entryPoint: node`, `command: ./dist/src/curation-signer.js`), since the image's own runs the migrations and the server. It uses no database:
 
 | Variable                                       |                                                                                |
 | ---------------------------------------------- | ------------------------------------------------------------------------------ |

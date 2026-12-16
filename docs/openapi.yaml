@@ -2811,9 +2811,9 @@ components:
           format: uuid
         contractAddress:
           type: string
-        isApproved:
+        wasApproved:
           type: boolean
-          description: Whether the graph has the collection as approved
+          description: Whether the collection was already open when the approval was requested
         attestation:
           type: object
           description: The verdict as the validator signed it
@@ -2893,7 +2893,7 @@ components:
             `review.automated_error` may also be `{ reason: "sweep_exhausted", validationId }`,
             `review.human_required` holds `{ reason: "third_party" }`, `{ reason: "limit_reached" }`, `{ reason: "unsupported_items", validationId, rulesVersion, items }` with the result of every item validated
             `{ reason: "validator_error", validationId, rulesVersion, items }`, or `{ reason: "approval_failed", approvalId, detail }` (`detail` only for Committee members),
-            `review.approval_requested` holds `{ approvalId, validationId, itemIds }`,
+            `review.approval_requested` holds `{ approvalId, validationId, itemIds, wasApproved? }`,
             `review.appeal_requested` holds `{ note }`, `review.assigned` holds `{ assignee }`,
             `review.approved` holds `{ note? }`, or `{ approvalId }` when the validator's pass was approved automatically, `review.rejected` holds `{ rejectionReasons, rejectionMessage }`,
             `changes.submitted` holds `{ itemIds, note? }`, `review.comment` holds `{ message, itemId? }`.

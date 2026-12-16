@@ -5,10 +5,11 @@ import { ApprovalRefusedError } from './errors'
 
 const ATTESTATION_VERSION = 1
 
-type AttestationPayload = {
+export type AttestationPayload = {
   version: number
   validationId: string
   collectionId: string
+  collectionName?: string
   items: { itemId: string; contentHash: string }[]
   expiresAt: number
 }
@@ -22,7 +23,7 @@ export async function verifyPlan(
   plan: ApprovalPlan,
   secret: string,
   now = Date.now()
-): Promise<void> {
+): Promise<AttestationPayload> {
   const verdict = readAttestation(plan, secret)
   if (verdict.version !== ATTESTATION_VERSION) {
     throw new ApprovalRefusedError('the verdict has an unknown format')
@@ -49,6 +50,7 @@ export async function verifyPlan(
   for (const item of plan.items) {
     await verifyItem(item, plan.contractAddress, attestedHashes)
   }
+  return verdict
 }
 
 function readAttestation(

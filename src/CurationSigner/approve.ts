@@ -2,9 +2,9 @@ import { ApprovalMessage, ApprovalPlan } from '../Curation/AutoApproval.types'
 import { BuilderClient } from './builder'
 import { CatalystDeployer } from './catalyst'
 import { CommitteeChain, OnChainCollection } from './chain'
-import { ApprovalRefusedError } from './errors'
+import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { getOnChainMetadata } from './itemMetadata'
-import { verifyPlan } from './verdict'
+import { AttestationPayload, verifyPlan } from './verdict'
 
 const POLL_MS = 10 * 1000
 const INDEXER_TIMEOUT_MS = 10 * 60 * 1000
@@ -14,6 +14,8 @@ export type ApprovalDeps = {
   chain: Pick<CommitteeChain, 'readCollection' | 'rescueItems' | 'approve'>
   catalyst: Pick<CatalystDeployer, 'findItemsToDeploy' | 'deploy'>
   verdictSecret: string
+  /** Where the tokens' metadata is served, which the creator writes when publishing. */
+  collectionBaseURI: string
   log: (message: string) => void
   sleep: (ms: number) => Promise<void>
 }
@@ -28,6 +30,7 @@ export async function approveCollection(
   deps: ApprovalDeps
 ): Promise<void> {
   const { builder, chain, catalyst, log, sleep } = deps
+  let verdict: AttestationPayload
   const getVerifiedPlan = async () => {
     const plan = await builder.getPlan(message)
     if (
@@ -36,7 +39,7 @@ export async function approveCollection(
     ) {
       throw new ApprovalRefusedError('the plan is of another approval')
     }
-    await verifyPlan(plan, deps.verdictSecret)
+    verdict = await verifyPlan(plan, deps.verdictSecret)
     return plan
   }
   const waitForPlan = async (
@@ -57,6 +60,12 @@ export async function approveCollection(
   const address = plan.contractAddress
   const onChain = await chain.readCollection(address)
   checkCoverage(plan, onChain)
+  if (plan.wasApproved && !onChain.isApproved) {
+    throw new ApprovalRefusedError('a curator disabled it')
+  }
+  if (!onChain.isApproved) {
+    checkCollectionTexts(onChain, verdict!, deps.collectionBaseURI)
+  }
 
   const toRescue = plan.items.filter(
     (item) => onChain.contentHashes.get(item.tokenId) !== item.contentHash
@@ -85,9 +94,9 @@ export async function approveCollection(
   }
 
   if (!onChain.isApproved) {
-    // The last look before anyone can mint: the review may have moved on, and the chain is read again for the same.
-    plan = await getVerifiedPlan()
+    // The last look before anyone can mint. The plan goes last, so that a curator's rejection still counts.
     const latest = await chain.readCollection(address)
+    plan = await getVerifiedPlan()
     checkCoverage(plan, latest)
     if (
       plan.items.some(
@@ -100,9 +109,52 @@ export async function approveCollection(
       log('Approving the collection')
       await chain.approve(address)
     }
-    await waitForPlan(({ isApproved }) => isApproved, 'the approval')
   }
-  await builder.sendResult(message, { status: 'approved' })
+  await confirm(message, deps)
+}
+
+/**
+ * The Builder takes the result once the graph shows it. The plan no longer matters, as an edit or a decision from now
+ * on doesn't undo the approval, and neither does another attempt, which could reopen what a curator just disabled.
+ */
+async function confirm(
+  message: ApprovalMessage,
+  { builder, sleep }: ApprovalDeps
+): Promise<void> {
+  let reason = ''
+  for (let waited = 0; waited <= INDEXER_TIMEOUT_MS; waited += POLL_MS) {
+    try {
+      await builder.sendResult(message, { status: 'approved' })
+      return
+    } catch (error) {
+      if (error instanceof ApprovalGoneError) {
+        throw error
+      }
+      reason = (error as Error).message
+    }
+    await sleep(POLL_MS)
+  }
+  throw new ApprovalRefusedError(`it could not be confirmed: ${reason}`)
+}
+
+/** Anyone can publish through the contract with other texts than the ones the Builder has, and they never change. */
+function checkCollectionTexts(
+  { name, symbol, baseURI }: OnChainCollection,
+  verdict: AttestationPayload,
+  expectedBaseURI: string
+): void {
+  if (name !== verdict.collectionName) {
+    throw new ApprovalRefusedError("the collection's name was not validated")
+  }
+  // As the creators' site builds it.
+  if (symbol !== `DCL-${name.replace(/[aeiou\s]/g, '').toUpperCase()}`) {
+    throw new ApprovalRefusedError("the collection's symbol is not its name's")
+  }
+  if (baseURI !== expectedBaseURI) {
+    throw new ApprovalRefusedError(
+      "the collection's metadata is not served by Decentraland"
+    )
+  }
 }
 
 /** Opening a collection for minting puts all of its items live, so every one has to be in the verified plan. */

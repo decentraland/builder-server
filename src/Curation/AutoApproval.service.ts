@@ -27,6 +27,8 @@ import {
 } from './CollectionEvent'
 import { CurationStatus } from './Curation.types'
 import {
+  AUTO_CURATION_FEATURE_FLAG,
+  AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG,
   MAX_VALIDATION_ITEMS,
   VALIDATOR_REVIEWER,
   VerdictAttestation,
@@ -105,10 +107,13 @@ function hasPendingVideo(item: ItemAttributes): boolean {
 
 /** Approves on-chain the collections the validator passed, through a job that holds a Curators Committee wallet. */
 export class AutoApprovalService {
+  /** With the review flow off nothing is decided in the validator's name, so nothing is approved either. */
   async isEnabled(): Promise<boolean> {
     return (
       isApprovalQueueConfigured() &&
       !!getApproverAddress() &&
+      (await isFeatureFlagEnabled(AUTO_CURATION_FEATURE_FLAG)) &&
+      (await isFeatureFlagEnabled(AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG)) &&
       isFeatureFlagEnabled(AUTOMATIC_APPROVAL_FEATURE_FLAG)
     )
   }
@@ -146,7 +151,11 @@ export class AutoApprovalService {
       if (!outcome || 'reason' in outcome) {
         return outcome
       }
-      await this.send(outcome.event)
+      if (!(await this.send(outcome.event))) {
+        const reason = 'it could not be queued'
+        await this.fail(outcome.event, reason)
+        return { requested: false, reason }
+      }
       return { requested: true }
     } catch (error) {
       logger.error(
@@ -193,6 +202,10 @@ export class AutoApprovalService {
     }
 
     const chain = await this.fetchChainState(collection)
+    const wasApproved = request.payload.wasApproved === true
+    if (wasApproved && !chain.collection.isApproved) {
+      throw new ApprovalStoppedError(collectionId, 'a curator disabled it')
+    }
     const attested = readAttestedHashes(attestation)
     const evaluation = await this.evaluate(collection, attested, chain)
     if (evaluation.blocker !== undefined) {
@@ -230,7 +243,7 @@ export class AutoApprovalService {
       validationId,
       collectionId,
       contractAddress: collection.contract_address!,
-      isApproved: chain.collection.isApproved,
+      wasApproved,
       attestation,
       items: planItems,
     }
@@ -246,24 +259,18 @@ export class AutoApprovalService {
       approvalId
     )
     if (result.status === 'failed') {
-      await this.fail(request, result.detail ?? 'unknown error')
+      await this.close(request, collection, result.detail ?? 'unknown error')
       return
     }
 
     // The job says it is done; the chain is what is recorded.
-    const chain = await this.fetchChainState(collection)
-    if (!(await this.isLive(request, chain))) {
+    if (!(await this.isLive(request, collection))) {
       throw new ApprovalNotConfirmedError(collectionId)
     }
-    const recorded = await withCollectionLock(collectionId, () =>
-      this.recordApproval(request)
-    )
-    if (recorded) {
-      void curationNotifications.approvedAutomatically(collectionId)
-    }
+    await this.finish(request)
   }
 
-  /** Hands the approvals nobody finished to a curator, and wakes the job for the ones still in its queue. */
+  /** Closes the approvals nobody finished, and queues the others again in case their message was lost. */
   async sweep(): Promise<void> {
     const open = await CollectionEvent.findOpenApprovalRequests()
     if (open.length === 0) {
@@ -271,19 +278,24 @@ export class AutoApprovalService {
     }
     const isEnabled = await this.isEnabled()
     const now = Date.now()
-    let isWaiting = false
+    const waiting: CollectionEventAttributes[] = []
     for (const request of open) {
       const age = now - new Date(request.created_at).getTime()
       if (age < APPROVAL_WAKE_AFTER_MS) {
         continue
       }
       if (isEnabled && age < APPROVAL_TIMEOUT_MS) {
-        isWaiting = true
+        waiting.push(request)
         continue
       }
       try {
-        await this.fail(
+        const { collection } = await this.findRequest(
+          request.collection_id,
+          request.payload.approvalId as string
+        )
+        await this.close(
           request,
+          collection,
           isEnabled
             ? 'it did not finish in time'
             : 'automatic approvals are off'
@@ -296,8 +308,9 @@ export class AutoApprovalService {
         )
       }
     }
-    if (isWaiting) {
-      await wakeApprovalJob()
+    // A repeated message is harmless: the job resumes the approval, or learns that it is over.
+    for (const request of waiting) {
+      await this.send(request)
     }
   }
 
@@ -366,6 +379,8 @@ export class AutoApprovalService {
         approvalId: uuid(),
         validationId,
         itemIds: evaluation.items.map((item) => item.id),
+        // Tells a collection to open from one that a curator disables meanwhile.
+        ...(chain.collection.isApproved ? { wasApproved: true } : {}),
       },
     })
     return { event }
@@ -424,8 +439,9 @@ export class AutoApprovalService {
 
   private async isLive(
     request: CollectionEventAttributes,
-    chain: ChainState
+    collection: CollectionAttributes
   ): Promise<boolean> {
+    const chain = await this.fetchChainState(collection)
     if (!chain.collection.isApproved) {
       return false
     }
@@ -446,10 +462,47 @@ export class AutoApprovalService {
     )
   }
 
+  /** Records an approval that the chain confirms. */
+  private async finish(request: CollectionEventAttributes): Promise<void> {
+    const collectionId = request.collection_id
+    const outcome = await withCollectionLock(collectionId, () =>
+      this.recordApproval(request)
+    )
+    if (outcome === 'recorded') {
+      void curationNotifications.approvedAutomatically(collectionId)
+    } else if (outcome === 'rejected') {
+      void curationNotifications.approvedDespiteRejection(collectionId)
+    }
+  }
+
+  /**
+   * Ends an approval that the job gave up on. One that opened its collection succeeded all the same: opening it is the
+   * last step. On a collection that was already open the chain can't tell whether the items were deployed.
+   */
+  private async close(
+    request: CollectionEventAttributes,
+    collection: CollectionAttributes,
+    detail: string
+  ): Promise<void> {
+    if ((await this.findStage(collection.id))?.id !== request.id) {
+      return
+    }
+    if (
+      request.payload.wasApproved !== true &&
+      (await this.isLive(request, collection))
+    ) {
+      await this.finish(request)
+      return
+    }
+    if (await this.fail(request, detail)) {
+      void curationNotifications.approvalFailed(collection.id, detail)
+    }
+  }
+
   /** The curation goes first and the event last: the event is what marks a repeated result as done. */
   private async recordApproval(
     request: CollectionEventAttributes
-  ): Promise<boolean> {
+  ): Promise<'recorded' | 'rejected' | 'ignored'> {
     const collectionId = request.collection_id
     const { approvalId } = request.payload
     const stage = await this.findStage(collectionId)
@@ -462,7 +515,9 @@ export class AutoApprovalService {
       logger.warn(
         `Ignoring the approval ${approvalId} of collection ${collectionId}: its review moved on`
       )
-      return false
+      return stage?.type === CollectionEventType.REVIEW_REJECTED
+        ? 'rejected'
+        : 'ignored'
     }
 
     const now = new Date()
@@ -497,10 +552,11 @@ export class AutoApprovalService {
       actor_address: null,
       payload: { approvalId },
     })
-    return true
+    return 'recorded'
   }
 
-  private async send(request: CollectionEventAttributes): Promise<void> {
+  /** Whether the request reached the queue. */
+  private async send(request: CollectionEventAttributes): Promise<boolean> {
     try {
       await enqueueApproval({
         version: 1,
@@ -513,20 +569,20 @@ export class AutoApprovalService {
           (error as Error).message
         }`
       )
-      await this.fail(request, 'it could not be queued')
-      return
+      return false
     }
     // The request is queued: if this fails, the sweep wakes the job.
     await wakeApprovalJob().catch((error) =>
       logger.error(`Error waking the approval job: ${(error as Error).message}`)
     )
+    return true
   }
 
-  /** Ends an approval in a curator's hands. Nothing to do once the review moved on. */
+  /** Leaves an approval in a curator's hands. False when the review had moved on. */
   private async fail(
     request: CollectionEventAttributes,
     detail: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const collectionId = request.collection_id
     const failed = await withCollectionLock(collectionId, async () => {
       if ((await this.findStage(collectionId))?.id !== request.id) {
@@ -549,8 +605,8 @@ export class AutoApprovalService {
       logger.error(
         `The approval ${request.payload.approvalId} of collection ${collectionId} failed: ${detail}`
       )
-      void curationNotifications.approvalFailed(collectionId, detail)
     }
+    return failed
   }
 
   private async findRequest(

@@ -1,5 +1,11 @@
 import { buildEntityMetadata } from '../Item/hashes'
 
+// Resolved by isFeatureFlagEnabled as `builder-auto-curation`: the validator judges collections.
+export const AUTO_CURATION_FEATURE_FLAG = 'auto-curation'
+// Resolved as `builder-auto-curation-review-flow`: its verdicts are stored and act, and creators see them.
+export const AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG =
+  'auto-curation-review-flow'
+
 export const MAX_VALIDATION_ATTEMPTS_PER_DAY = 5
 // The reviewed_by of a curation the validator decided.
 export const VALIDATOR_REVIEWER = 'validator'
@@ -30,6 +36,8 @@ export type ValidationSlackThread = { channel: string; threadTs: string }
 export type ValidationManifest = {
   validationId: string
   collectionId: string
+  /** An approval puts it on sale too: the marketplace shows it on every item. */
+  collectionName: string
   items: ValidationManifestItem[]
   slack?: ValidationSlackThread
 }

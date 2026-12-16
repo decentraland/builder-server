@@ -116,6 +116,16 @@ export const curationNotifications = {
     )
   },
 
+  async approvedDespiteRejection(collectionId: string): Promise<void> {
+    await postToCurationThread(
+      collectionId,
+      async (collection) =>
+        `⚠️ ${link(
+          collection
+        )} was rejected while its automatic approval was going through, and it is live. Disable it if it should not be.`
+    )
+  },
+
   async approvalFailed(collectionId: string, detail: string): Promise<void> {
     await postToCurationThread(
       collectionId,

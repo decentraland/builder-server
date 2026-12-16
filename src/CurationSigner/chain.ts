@@ -19,6 +19,9 @@ const COMMITTEE_INTERFACE = new utils.Interface([
   'function executeMetaTransaction(address userAddress, bytes functionSignature, bytes32 sigR, bytes32 sigS, uint8 sigV) payable returns (bytes)',
 ])
 const COLLECTION_INTERFACE = new utils.Interface([
+  'function name() view returns (string)',
+  'function symbol() view returns (string)',
+  'function baseURI() view returns (string)',
   'function isApproved() view returns (bool)',
   'function itemsCount() view returns (uint256)',
   'function items(uint256) view returns (string rarity, uint256 maxSupply, uint256 totalSupply, uint256 price, address beneficiary, string metadata, string contentHash)',
@@ -27,6 +30,9 @@ const COLLECTION_INTERFACE = new utils.Interface([
 ])
 
 export type OnChainCollection = {
+  name: string
+  symbol: string
+  baseURI: string
   isApproved: boolean
   /** The content hash of every item, by token id. */
   contentHashes: Map<string, string>
@@ -52,7 +58,10 @@ export class CommitteeChain {
 
   async readCollection(address: string): Promise<OnChainCollection> {
     const contract = new Contract(address, COLLECTION_INTERFACE, this.provider)
-    const [isApproved, itemsCount] = await Promise.all([
+    const [name, symbol, baseURI, isApproved, itemsCount] = await Promise.all([
+      contract.name() as Promise<string>,
+      contract.symbol() as Promise<string>,
+      contract.baseURI() as Promise<string>,
       contract.isApproved() as Promise<boolean>,
       contract.itemsCount() as Promise<ethers.BigNumber>,
     ])
@@ -61,7 +70,7 @@ export class CommitteeChain {
       const item = await contract.items(tokenId)
       contentHashes.set(String(tokenId), item.contentHash)
     }
-    return { isApproved, contentHashes }
+    return { name, symbol, baseURI, isApproved, contentHashes }
   }
 
   rescueItems(address: string, entries: RescueEntry[]): Promise<void> {

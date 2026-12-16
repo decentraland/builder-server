@@ -218,11 +218,16 @@ describe('AutoApprovalService', () => {
       }
     )
 
-    it('should do nothing with the flag off', async () => {
-      mockFlag.mockResolvedValue(false)
+    it.each([
+      'automatic-approval',
+      'auto-curation',
+      'auto-curation-review-flow',
+    ])('should do nothing with the %s flag off', async (flag) => {
+      mockFlag.mockImplementation(async (name) => name !== flag)
       await expect(
         service.request(collectionId, validationId)
       ).resolves.toBeUndefined()
+      expect(mockRecord).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -303,8 +308,14 @@ describe('AutoApprovalService', () => {
         .mockResolvedValueOnce(pass)
         .mockResolvedValue({ ...request, id: 'recorded' })
 
-      await service.request(collectionId, validationId)
+      await expect(
+        service.request(collectionId, validationId)
+      ).resolves.toEqual({
+        requested: false,
+        reason: 'it could not be queued',
+      })
 
+      expect(curationNotifications.approvalFailed).not.toHaveBeenCalled()
       expect(mockRecord).toHaveBeenLastCalledWith(
         expect.objectContaining({
           type: CollectionEventType.REVIEW_HUMAN_REQUIRED,
@@ -328,7 +339,10 @@ describe('AutoApprovalService', () => {
 
       it('should only cover the items that differ from the chain', async () => {
         await service.request(collectionId, validationId)
-        expect(mockRecord.mock.calls[0][0].payload.itemIds).toEqual(['item-0'])
+        expect(mockRecord.mock.calls[0][0].payload).toMatchObject({
+          itemIds: ['item-0'],
+          wasApproved: true,
+        })
       })
 
       it('should let a smart wearable through when only other items changed', async () => {
@@ -364,7 +378,7 @@ describe('AutoApprovalService', () => {
         validationId,
         collectionId,
         contractAddress: '0x1',
-        isApproved: false,
+        wasApproved: false,
         attestation: pass.payload.attestation,
       })
       expect(plan.items).toHaveLength(2)
@@ -383,8 +397,14 @@ describe('AutoApprovalService', () => {
       remoteItems[0].contentHash = 'hash-item-0'
       remoteItems[1].contentHash = 'hash-item-1'
       const plan = await service.getPlan(collectionId, approvalId)
-      expect(plan.isApproved).toBe(true)
       expect(plan.items).toHaveLength(2)
+    })
+
+    it('should stop when a curator disabled a collection that was live', async () => {
+      request.payload.wasApproved = true
+      await expect(service.getPlan(collectionId, approvalId)).rejects.toThrow(
+        'a curator disabled it'
+      )
     })
 
     it('should stop when an item on chain was edited back or changed', async () => {
@@ -500,11 +520,14 @@ describe('AutoApprovalService', () => {
       )
     })
 
-    it("should leave a curator's decision alone", async () => {
+    it('should leave a rejection that came too late alone, and say that the collection is live', async () => {
       mockStage.mockResolvedValue(
         buildEvent(CollectionEventType.REVIEW_REJECTED)
       )
       await send()
+      expect(
+        curationNotifications.approvedDespiteRejection
+      ).toHaveBeenCalledWith(collectionId)
       expect(mockRecord).not.toHaveBeenCalled()
       expect(mockUpdateCuration).not.toHaveBeenCalled()
     })
@@ -533,6 +556,33 @@ describe('AutoApprovalService', () => {
       )
     })
 
+    describe('but everything is on chain', () => {
+      beforeEach(() => {
+        mockStage.mockResolvedValue(request)
+        remoteCollection.isApproved = true
+        remoteItems[0].contentHash = 'hash-item-0'
+        remoteItems[1].contentHash = 'hash-item-1'
+      })
+
+      it('should record the approval of a collection it opened', async () => {
+        await send()
+        expect(mockRecord).toHaveBeenCalledTimes(1)
+        expect(mockRecord).toHaveBeenCalledWith(
+          expect.objectContaining({ type: CollectionEventType.REVIEW_APPROVED })
+        )
+      })
+
+      it('should still need a curator for one that was open: its deploys may be missing', async () => {
+        request.payload.wasApproved = true
+        await send()
+        expect(mockRecord).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_HUMAN_REQUIRED,
+          })
+        )
+      })
+    })
+
     it('should ignore it once the review moved on', async () => {
       mockStage.mockResolvedValue(
         buildEvent(CollectionEventType.REVIEW_APPROVED)
@@ -557,9 +607,14 @@ describe('AutoApprovalService', () => {
       expect(mockRecord).not.toHaveBeenCalled()
     })
 
-    it('should wake the job for one that is taking long', async () => {
+    it('should queue again one that is taking long, and wake the job', async () => {
       open(APPROVAL_WAKE_AFTER_MS + 1000)
       await service.sweep()
+      expect(mockEnqueue).toHaveBeenCalledWith({
+        version: 1,
+        approvalId,
+        collectionId,
+      })
       expect(mockWake).toHaveBeenCalledTimes(1)
       expect(mockRecord).not.toHaveBeenCalled()
     })

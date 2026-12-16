@@ -26,7 +26,8 @@ export type ApprovalPlan = {
   validationId: string
   collectionId: string
   contractAddress: string
-  isApproved: boolean
+  /** It was already open when the approval was requested: if it no longer is, a curator disabled it. */
+  wasApproved: boolean
   attestation: VerdictAttestation
   items: ApprovalPlanItem[]
 }

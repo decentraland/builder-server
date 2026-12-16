@@ -558,11 +558,8 @@ export class CurationRouter extends Router {
         decisionRecorded: decision === 'new',
       }
     }
-    // Only validator verdicts race curator decisions, and they only act with the review flow on.
-    if (
-      type !== CurationType.COLLECTION ||
-      !(await this.autoCurationService.isReviewFlowEnabled())
-    ) {
+    // Validator verdicts and automatic approvals race curator decisions; an approval can end after its flag is off.
+    if (type !== CurationType.COLLECTION) {
       return apply()
     }
     try {

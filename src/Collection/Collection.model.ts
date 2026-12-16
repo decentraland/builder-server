@@ -5,6 +5,7 @@ import { CollectionCuration } from '../Curation/CollectionCuration'
 import { ItemCuration } from '../Curation/ItemCuration'
 import {
   CollectionEvent,
+  APPROVAL_FAILED_REASON,
   PUBLISH_FAILED_REASON,
   judgedStartCondition,
 } from '../Curation/CollectionEvent/CollectionEvent.model'
@@ -641,8 +642,8 @@ export class Collection extends Model<CollectionAttributes> {
   }
 
   /**
-   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict or at
-   * an appeal, and with an on-chain item whose stored hash differs from the latest judged one, or that no run judged:
+   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict, at
+   * a pass that could not be approved automatically or at an appeal, and with an on-chain item whose stored hash differs from the latest judged one, or that no run judged:
    * only the chain tells whether that one changed. The service narrows the appeals to those of a curator's rejection.
    */
   static findPendingWithEditedItems() {
@@ -655,7 +656,11 @@ export class Collection extends Model<CollectionAttributes> {
           AND collections.contract_address IS NOT NULL
           AND collections.third_party_id IS NULL
           AND (
-            SELECT stage.type
+            SELECT CASE
+                WHEN stage.payload->>'reason' = ${APPROVAL_FAILED_REASON}
+                  THEN ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
+                ELSE stage.type
+              END
               FROM ${raw(CollectionEvent.tableName)} stage
               WHERE stage.collection_id = collections.id
                 AND stage.type = ANY(${REVIEW_STAGE_EVENT_TYPES})

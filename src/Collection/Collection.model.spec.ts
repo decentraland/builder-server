@@ -1,7 +1,10 @@
 import { SQL } from 'decentraland-server'
 import { Collection } from './Collection.model'
 import { CurationStatusFilter, UNASSIGNED_FILTER } from '../Curation'
-import { PUBLISH_FAILED_REASON } from '../Curation/CollectionEvent/CollectionEvent.model'
+import {
+  APPROVAL_FAILED_REASON,
+  PUBLISH_FAILED_REASON,
+} from '../Curation/CollectionEvent/CollectionEvent.model'
 import {
   CollectionEventType,
   REVIEW_STAGE_EVENT_TYPES,
@@ -435,16 +438,18 @@ describe('Collection model', () => {
       expect(text).toContain('AND collections.contract_address IS NOT NULL')
       expect(text).toContain('AND collections.third_party_id IS NULL')
       expect(text).toContain(
-        'AND ( SELECT stage.type FROM collection_events stage WHERE stage.collection_id = collections.id AND stage.type = ANY($2) ORDER BY stage.created_at DESC, stage.id DESC LIMIT 1 ) = ANY($3)'
+        "AND ( SELECT CASE WHEN stage.payload->>'reason' = $2 THEN $3 ELSE stage.type END FROM collection_events stage WHERE stage.collection_id = collections.id AND stage.type = ANY($4) ORDER BY stage.created_at DESC, stage.id DESC LIMIT 1 ) = ANY($5)"
       )
       expect(text).toContain(
-        "AND items.blockchain_item_id IS NOT NULL AND items.local_content_hash IS NOT NULL AND items.local_content_hash IS DISTINCT FROM ( SELECT started.payload->'contentHashes'->>items.id::text FROM collection_events started WHERE started.collection_id = collections.id AND started.payload->'contentHashes' ? items.id::text AND started.type = $4"
+        "AND items.blockchain_item_id IS NOT NULL AND items.local_content_hash IS NOT NULL AND items.local_content_hash IS DISTINCT FROM ( SELECT started.payload->'contentHashes'->>items.id::text FROM collection_events started WHERE started.collection_id = collections.id AND started.payload->'contentHashes' ? items.id::text AND started.type = $6"
       )
       expect(text).toContain(
         'ORDER BY started.created_at DESC, started.id DESC LIMIT 1'
       )
-      expect(lastQuery().values.slice(0, 4)).toEqual([
+      expect(lastQuery().values.slice(0, 6)).toEqual([
         CurationStatusFilter.PENDING,
+        APPROVAL_FAILED_REASON,
+        CollectionEventType.REVIEW_AUTOMATED_PASSED,
         REVIEW_STAGE_EVENT_TYPES,
         [
           CollectionEventType.REVIEW_AUTOMATED_PASSED,

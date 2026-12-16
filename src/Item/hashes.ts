@@ -174,6 +174,17 @@ async function calculateTPItemContentHash(
   return keccak256Hash(metadata, Object.keys(metadata))
 }
 
+/** The files the content server receives for the item, which are the ones its hash covers. */
+export function getHashedContents(
+  item: ItemAttributes
+): Record<string, string> {
+  const contents = { ...item.contents }
+  for (const file of IGNORE_CONTENTS_FILES) {
+    delete contents[file]
+  }
+  return contents
+}
+
 async function calculateStandardItemContentHash(
   item: ItemAttributes,
   collection: CollectionAttributes
@@ -188,13 +199,9 @@ async function calculateStandardItemContentHash(
       ? buildEmoteEntityMetadata
       : buildStandardWearableEntityMetadata
   const metadata = await buildMetadata(cleanItem, collection)
-  // Skip computing the file's hash that won't be sent to the content server
-  const content = Object.keys(cleanItem.contents)
-    .filter((file) => !IGNORE_CONTENTS_FILES.includes(file))
-    .map((file) => ({
-      file,
-      hash: cleanItem.contents[file],
-    }))
+  const content = Object.entries(
+    getHashedContents(cleanItem)
+  ).map(([file, hash]) => ({ file, hash }))
 
   const { hash } = await calculateMultipleHashesADR32(content, metadata)
 

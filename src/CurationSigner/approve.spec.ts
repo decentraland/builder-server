@@ -52,6 +52,7 @@ async function buildItem(
 function attest(items: ApprovalPlanItem[], changes = {}, secret = SECRET) {
   const payload = JSON.stringify({
     version: 1,
+    verdict: 'passed',
     validationId: 'validation-1',
     collectionId: message.collectionId,
     collectionName: 'Nice hats',
@@ -68,6 +69,16 @@ function attest(items: ApprovalPlanItem[], changes = {}, secret = SECRET) {
 }
 
 describe('the approval job', () => {
+  const chainName = process.env.CHAIN_NAME
+
+  beforeAll(() => {
+    process.env.CHAIN_NAME = 'Sepolia'
+  })
+
+  afterAll(() => {
+    process.env.CHAIN_NAME = chainName
+  })
+
   let plan: ApprovalPlan
   let onChain: OnChainCollection
   let deployed: Set<string>
@@ -297,6 +308,29 @@ describe('the approval job', () => {
         'expired',
       ],
       [
+        'the verdict lasts longer than the validator makes it',
+        () => {
+          plan.attestation = attest(plan.items, {
+            expiresAt: Date.now() + 25 * 3600 * 1000,
+          })
+        },
+        'lasts too long',
+      ],
+      [
+        'the signed verdict is a rejection',
+        () => {
+          plan.attestation = attest(plan.items, { verdict: 'failed' })
+        },
+        'not a pass',
+      ],
+      [
+        'the verdict has no collection name',
+        () => {
+          plan.attestation = attest(plan.items, { collectionName: undefined })
+        },
+        "does not have the collection's name",
+      ],
+      [
         'the verdict is of another collection',
         () => {
           plan.attestation = attest(plan.items, { collectionId: 'other' })
@@ -329,14 +363,14 @@ describe('the approval job', () => {
         () => {
           plan.items[0].tokenId = '7'
         },
-        'another collection or token',
+        'another network, collection or token',
       ],
       [
         'the items go to another contract',
         () => {
           plan.contractAddress = '0x00000000000000000000000000000000000000bb'
         },
-        'another collection or token',
+        'another network, collection or token',
       ],
       [
         'an item is a smart wearable',

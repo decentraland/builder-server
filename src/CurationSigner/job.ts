@@ -1,4 +1,7 @@
-import { ApprovalMessage } from '../Curation/AutoApproval.types'
+import {
+  ApprovalMessage,
+  MAX_APPROVAL_DETAIL_LENGTH,
+} from '../Curation/AutoApproval.types'
 import { ApprovalDeps, approveCollection } from './approve'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { QueuedApproval, WorkQueue } from './workQueue'
@@ -46,7 +49,7 @@ async function handle(queued: QueuedApproval, deps: JobDeps): Promise<void> {
     try {
       await deps.builder.sendResult(message, {
         status: 'failed',
-        detail: detail.slice(0, 1000),
+        detail: detail.slice(0, MAX_APPROVAL_DETAIL_LENGTH),
       })
     } catch (error) {
       // The Builder's sweep hands it to a curator by itself.

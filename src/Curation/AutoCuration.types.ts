@@ -10,6 +10,7 @@ export const MAX_VALIDATION_ATTEMPTS_PER_DAY = 5
 // The reviewed_by of a curation the validator decided.
 export const VALIDATOR_REVIEWER = 'validator'
 // The validator job drops a request with more items without answering.
+export const SWEEP_INTERVAL_MS = 10 * 60 * 1000
 export const MAX_VALIDATION_ITEMS = 50
 
 export type ValidationTrigger =

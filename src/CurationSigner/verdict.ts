@@ -1,15 +1,19 @@
 import { createHmac, timingSafeEqual } from 'crypto'
 import { calculateMultipleHashesADR32 } from '@dcl/hashing'
 import { ApprovalPlan, ApprovalPlanItem } from '../Curation/AutoApproval.types'
+import { getCurrentNetworkURNProtocol } from '../ethereum/utils'
 import { ApprovalRefusedError } from './errors'
 
 const ATTESTATION_VERSION = 1
+// The validator's 24 hours, and some for its clock.
+const MAX_ATTESTATION_TTL_MS = (24 * 60 + 10) * 60 * 1000
 
 export type AttestationPayload = {
   version: number
+  verdict: string
   validationId: string
   collectionId: string
-  collectionName?: string
+  collectionName: string
   items: { itemId: string; contentHash: string }[]
   expiresAt: number
 }
@@ -27,6 +31,17 @@ export async function verifyPlan(
   const verdict = readAttestation(plan, secret)
   if (verdict.version !== ATTESTATION_VERSION) {
     throw new ApprovalRefusedError('the verdict has an unknown format')
+  }
+  if (verdict.verdict !== 'passed') {
+    throw new ApprovalRefusedError('the signed verdict is not a pass')
+  }
+  if (!verdict.collectionName) {
+    throw new ApprovalRefusedError(
+      "the verdict does not have the collection's name"
+    )
+  }
+  if (verdict.expiresAt > now + MAX_ATTESTATION_TTL_MS) {
+    throw new ApprovalRefusedError('the verdict lasts too long')
   }
   if (!(verdict.expiresAt > now)) {
     throw new ApprovalRefusedError('the verdict expired')
@@ -90,10 +105,13 @@ async function verifyItem(
   const contract = contractAddress.toLowerCase()
   if (
     collectionAddress?.toLowerCase() !== contract ||
-    !id.toLowerCase().endsWith(`:${contract}:${item.tokenId}`)
+    id.toLowerCase() !==
+      `urn:decentraland:${getCurrentNetworkURNProtocol()}:collections-v2:${contract}:${
+        item.tokenId
+      }`
   ) {
     throw new ApprovalRefusedError(
-      `item ${item.itemId} belongs to another collection or token`
+      `item ${item.itemId} belongs to another network, collection or token`
     )
   }
   if (

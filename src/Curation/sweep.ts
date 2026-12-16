@@ -1,8 +1,9 @@
 import { db } from '../database'
 import { AutoApprovalService } from './AutoApproval.service'
 import { AutoCurationService } from './AutoCuration.service'
+import { SWEEP_INTERVAL_MS } from './AutoCuration.types'
 
-export const SWEEP_INTERVAL_MS = 10 * 60 * 1000
+export { SWEEP_INTERVAL_MS }
 // Session-level advisory lock so only one server instance runs the sweep at a time.
 export const SWEEP_LOCK_KEY = 20260929
 

@@ -8,9 +8,12 @@ import { Collection } from '../Collection/Collection.model'
 import { CollectionAttributes } from '../Collection/Collection.types'
 import { Item } from '../Item/Item.model'
 import { ItemAttributes } from '../Item/Item.types'
-import { VIDEO_PATH } from '../Item/utils'
 import { sanitizeItemContents } from '../Item/sanitize'
-import { buildEntityMetadata, calculateItemContentHash } from '../Item/hashes'
+import {
+  buildEntityMetadata,
+  calculateItemContentHash,
+  getHashedContents,
+} from '../Item/hashes'
 import { collectionAPI } from '../ethereum/api/collection'
 import { generatePaginatedResponse, getOffset } from '../Pagination/utils'
 import {
@@ -672,18 +675,12 @@ export class AutoCurationService {
 
     for (const item of items) {
       const cleanItem = sanitizeItemContents(item)
-      const contents: Record<string, string> = {}
-      for (const [path, hash] of Object.entries(cleanItem.contents)) {
-        if (path !== VIDEO_PATH) {
-          contents[path] = hash
-        }
-      }
 
       manifestItems.push({
         itemId: item.id,
         contentHash: await this.getContentHash(item, collection),
         metadata: buildEntityMetadata(cleanItem, collection),
-        contents,
+        contents: getHashedContents(cleanItem),
       })
     }
 

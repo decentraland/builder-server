@@ -5,7 +5,11 @@ import { Collection } from '../Collection/Collection.model'
 import { CollectionAttributes } from '../Collection/Collection.types'
 import { Item } from '../Item/Item.model'
 import { ItemAttributes, ItemType } from '../Item/Item.types'
-import { buildEntityMetadata, calculateItemContentHash } from '../Item/hashes'
+import {
+  buildEntityMetadata,
+  calculateItemContentHash,
+  getHashedContents,
+} from '../Item/hashes'
 import { sanitizeItemContents } from '../Item/sanitize'
 import { isSmartWearable, VIDEO_PATH } from '../Item/utils'
 import { collectionAPI } from '../ethereum/api/collection'
@@ -30,6 +34,7 @@ import {
   AUTO_CURATION_FEATURE_FLAG,
   AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG,
   MAX_VALIDATION_ITEMS,
+  SWEEP_INTERVAL_MS,
   VALIDATOR_REVIEWER,
   VerdictAttestation,
 } from './AutoCuration.types'
@@ -59,6 +64,7 @@ export const MAX_DAILY_APPROVALS = 50
 export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000
 // A job that died leaves its request in the queue, and nothing else would start another.
 export const APPROVAL_WAKE_AFTER_MS = 20 * 60 * 1000
+const APPROVAL_REQUEUE_EVERY_MS = 60 * 60 * 1000
 
 const IMAGE_PATH = 'image.png'
 
@@ -142,20 +148,18 @@ export class AutoApprovalService {
         return undefined
       }
       const chain = await this.fetchChainState(collection)
-      // The daily count is everyone's, so it is taken under a lock of its own.
       const outcome = await withCollectionLock(collectionId, () =>
-        withCollectionLock('approval-limit', () =>
-          this.doRequest(collection, validationId, chain)
-        )
+        this.doRequest(collection, validationId, chain)
       )
       if (!outcome || 'reason' in outcome) {
         return outcome
       }
-      if (!(await this.send(outcome.event))) {
+      if (!(await this.enqueue(outcome.event))) {
         const reason = 'it could not be queued'
         await this.fail(outcome.event, reason)
         return { requested: false, reason }
       }
+      await this.wakeJob()
       return { requested: true }
     } catch (error) {
       logger.error(
@@ -278,14 +282,21 @@ export class AutoApprovalService {
     }
     const isEnabled = await this.isEnabled()
     const now = Date.now()
-    const waiting: CollectionEventAttributes[] = []
+    let isSomeoneWaiting = false
     for (const request of open) {
       const age = now - new Date(request.created_at).getTime()
       if (age < APPROVAL_WAKE_AFTER_MS) {
         continue
       }
       if (isEnabled && age < APPROVAL_TIMEOUT_MS) {
-        waiting.push(request)
+        isSomeoneWaiting = true
+        // In case its message was lost. A repeated one is harmless: the job resumes the approval, or learns it is over.
+        if (
+          (age - APPROVAL_WAKE_AFTER_MS) % APPROVAL_REQUEUE_EVERY_MS <
+          SWEEP_INTERVAL_MS
+        ) {
+          await this.enqueue(request)
+        }
         continue
       }
       try {
@@ -308,9 +319,8 @@ export class AutoApprovalService {
         )
       }
     }
-    // A repeated message is harmless: the job resumes the approval, or learns that it is over.
-    for (const request of waiting) {
-      await this.send(request)
+    if (isSomeoneWaiting) {
+      await this.wakeJob()
     }
   }
 
@@ -360,30 +370,33 @@ export class AutoApprovalService {
     if (evaluation.items.length === 0) {
       return refuse('nothing in it differs from the chain')
     }
-    if (
-      (await CollectionEvent.countByTypeSince(
+    const payload = {
+      approvalId: uuid(),
+      validationId,
+      itemIds: evaluation.items.map((item) => item.id),
+      // Tells a collection to open from one that a curator disables meanwhile.
+      ...(chain.collection.isApproved ? { wasApproved: true } : {}),
+    }
+    // The daily count is everyone's, so it is taken under a lock of its own, held only for this.
+    return withCollectionLock('approval-limit', async () => {
+      const today = await CollectionEvent.countByTypeSince(
         CollectionEventType.REVIEW_APPROVAL_REQUESTED,
         getStartOfTodayUTC()
-      )) >= MAX_DAILY_APPROVALS
-    ) {
-      return refuse(
-        `the limit of ${MAX_DAILY_APPROVALS} automatic approvals a day was reached`
       )
-    }
-    const event = await CollectionEvent.record({
-      collection_id: collection.id,
-      type: CollectionEventType.REVIEW_APPROVAL_REQUESTED,
-      actor: CollectionEventActor.SYSTEM,
-      actor_address: null,
-      payload: {
-        approvalId: uuid(),
-        validationId,
-        itemIds: evaluation.items.map((item) => item.id),
-        // Tells a collection to open from one that a curator disables meanwhile.
-        ...(chain.collection.isApproved ? { wasApproved: true } : {}),
-      },
+      if (today >= MAX_DAILY_APPROVALS) {
+        return refuse(
+          `the limit of ${MAX_DAILY_APPROVALS} automatic approvals a day was reached`
+        )
+      }
+      const event = await CollectionEvent.record({
+        collection_id: collection.id,
+        type: CollectionEventType.REVIEW_APPROVAL_REQUESTED,
+        actor: CollectionEventActor.SYSTEM,
+        actor_address: null,
+        payload,
+      })
+      return { event }
     })
-    return { event }
   }
 
   /**
@@ -452,12 +465,16 @@ export class AutoApprovalService {
     const attested = pass?.payload.attestation
       ? readAttestedHashes(pass.payload.attestation as VerdictAttestation)
       : new Map<string, string>()
-    const items = await Item.findByIds(request.payload.itemIds as string[])
-    return items.every((item) =>
-      chain.items.some(
-        (remoteItem) =>
-          remoteItem.blockchainId === item.blockchain_item_id &&
-          remoteItem.contentHash === attested.get(item.id)
+    const itemIds = request.payload.itemIds as string[]
+    const items = await Item.findByIds(itemIds)
+    return (
+      items.length === itemIds.length &&
+      items.every((item) =>
+        chain.items.some(
+          (remoteItem) =>
+            remoteItem.blockchainId === item.blockchain_item_id &&
+            remoteItem.contentHash === attested.get(item.id)
+        )
       )
     )
   }
@@ -556,13 +573,14 @@ export class AutoApprovalService {
   }
 
   /** Whether the request reached the queue. */
-  private async send(request: CollectionEventAttributes): Promise<boolean> {
+  private async enqueue(request: CollectionEventAttributes): Promise<boolean> {
     try {
       await enqueueApproval({
         version: 1,
         approvalId: request.payload.approvalId as string,
         collectionId: request.collection_id,
       })
+      return true
     } catch (error) {
       logger.error(
         `Error queueing the approval of collection ${request.collection_id}: ${
@@ -571,11 +589,13 @@ export class AutoApprovalService {
       )
       return false
     }
-    // The request is queued: if this fails, the sweep wakes the job.
+  }
+
+  /** If it fails, the next sweep does it. */
+  private async wakeJob(): Promise<void> {
     await wakeApprovalJob().catch((error) =>
       logger.error(`Error waking the approval job: ${(error as Error).message}`)
     )
-    return true
   }
 
   /** Leaves an approval in a curator's hands. False when the review had moved on. */
@@ -677,8 +697,6 @@ function buildPlanItem(
   indexed: ItemFragment
 ): ApprovalPlanItem {
   const cleanItem = sanitizeItemContents(item)
-  const contents = { ...cleanItem.contents }
-  delete contents[VIDEO_PATH]
   return {
     itemId: item.id,
     tokenId: item.blockchain_item_id!,
@@ -686,7 +704,7 @@ function buildPlanItem(
     contentHash,
     indexedContentHash: indexed.contentHash,
     metadata: buildEntityMetadata(cleanItem, collection),
-    contents,
+    contents: getHashedContents(cleanItem),
     hasProps: ((item.metrics as { props?: number })?.props ?? 0) > 0,
   }
 }

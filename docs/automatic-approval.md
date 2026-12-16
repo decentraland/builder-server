@@ -11,7 +11,7 @@ separate job, which is the only one that can use the wallet, checks the validato
    [database-schemas.md](./database-schemas.md), "Automatic approval"), puts `{ version, approvalId, collectionId }` in
    the FIFO work queue and a message in the trigger queue, which starts the job.
 3. The job (`src/curation-signer.ts`) asks for the plan, `GET /collections/:id/approvals/:approvalId`, and verifies it:
-   the signature, its expiration, and that each item's files and texts hash to what was signed, for that contract and
+   the signature, that it is a pass, its expiration, and that each item's files and texts hash to what was signed, for that contract and
    token. Opening a collection for minting puts all of it live, so it reads the chain and refuses if an item is missing
    from the plan, the name is not the signed one, or the symbol or the metadata's address are not the ones the
    creators' site writes.

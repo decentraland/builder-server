@@ -619,6 +619,13 @@ describe('AutoApprovalService', () => {
       expect(mockRecord).not.toHaveBeenCalled()
     })
 
+    it('should only wake the job between one hourly repeat and the next', async () => {
+      open(APPROVAL_WAKE_AFTER_MS + 30 * 60 * 1000)
+      await service.sweep()
+      expect(mockEnqueue).not.toHaveBeenCalled()
+      expect(mockWake).toHaveBeenCalledTimes(1)
+    })
+
     it('should hand one that never finished to a curator', async () => {
       open(APPROVAL_TIMEOUT_MS + 1000)
       await service.sweep()

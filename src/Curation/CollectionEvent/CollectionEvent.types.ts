@@ -18,6 +18,11 @@ export const HUMAN_DECISION_EVENT_TYPES: CollectionEventType[] = [
   CollectionEventType.REVIEW_REJECTED,
 ]
 
+export const JUDGED_VERDICT_EVENT_TYPES: CollectionEventType[] = [
+  CollectionEventType.REVIEW_AUTOMATED_PASSED,
+  CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+]
+
 /** The events that move a review: an assignment or a comment doesn't. */
 export const REVIEW_STAGE_EVENT_TYPES: CollectionEventType[] = Object.values(
   CollectionEventType

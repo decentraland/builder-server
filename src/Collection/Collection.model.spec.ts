@@ -434,10 +434,10 @@ describe('Collection model', () => {
       expect(text).toContain('AND collections.contract_address IS NOT NULL')
       expect(text).toContain('AND collections.third_party_id IS NULL')
       expect(text).toContain(
-        'AND ( SELECT stage.type FROM collection_events stage WHERE stage.collection_id = collections.id AND stage.type = ANY($2) ORDER BY stage.created_at DESC, stage.id DESC LIMIT 1 ) = $3'
+        'AND ( SELECT stage.type FROM collection_events stage WHERE stage.collection_id = collections.id AND stage.type = ANY($2) ORDER BY stage.created_at DESC, stage.id DESC LIMIT 1 ) = ANY($3)'
       )
       expect(text).toContain(
-        "AND items.blockchain_item_id IS NOT NULL AND items.local_content_hash <> ( SELECT started.payload->'contentHashes'->>items.id::text FROM collection_events started WHERE started.collection_id = collections.id AND started.payload->'contentHashes' ? items.id::text AND started.type = $4"
+        "AND items.blockchain_item_id IS NOT NULL AND items.local_content_hash IS NOT NULL AND items.local_content_hash IS DISTINCT FROM ( SELECT started.payload->'contentHashes'->>items.id::text FROM collection_events started WHERE started.collection_id = collections.id AND started.payload->'contentHashes' ? items.id::text AND started.type = $4"
       )
       expect(text).toContain(
         'ORDER BY started.created_at DESC, started.id DESC LIMIT 1'
@@ -445,7 +445,10 @@ describe('Collection model', () => {
       expect(lastQuery().values.slice(0, 4)).toEqual([
         CurationStatusFilter.PENDING,
         REVIEW_STAGE_EVENT_TYPES,
-        CollectionEventType.REVIEW_AUTOMATED_PASSED,
+        [
+          CollectionEventType.REVIEW_AUTOMATED_PASSED,
+          CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+        ],
         CollectionEventType.REVIEW_AUTOMATED_STARTED,
       ])
     })

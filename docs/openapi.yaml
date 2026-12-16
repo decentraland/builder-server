@@ -2749,6 +2749,7 @@ components:
           type: object
           description: |
             Depends on the type: `review.automated_started` holds `{ validationId, trigger, itemIds }`,
+            it and its automated verdict also hold `informational: true` when the last curator decision is a rejection: a curator decides next and the verdict changes nothing,
             `review.automated_passed` / `review.automated_rejected` / `review.automated_error` hold the validation result,
             `review.automated_error` may also be `{ reason: "sweep_exhausted", validationId }`,
             `review.human_required` holds `{ reason: "third_party" }`, `{ reason: "limit_reached" }`, `{ reason: "unsupported_items", validationId, rulesVersion, items }` with the result of every item validated
@@ -2846,6 +2847,17 @@ components:
         retryable:
           type: boolean
           description: Only with verdict `error`. Whether running the review again may succeed
+        attestation:
+          type: object
+          description: The verdict as the validator signed it. Stored as it comes and only shown to committee members
+          required: [payload, signature]
+          properties:
+            payload:
+              type: string
+              maxLength: 50000
+            signature:
+              type: string
+              maxLength: 256
         items:
           type: array
           maxItems: 50

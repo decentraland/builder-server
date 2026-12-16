@@ -23,6 +23,7 @@ import {
   CollectionEventType,
   HUMAN_DECISION_EVENT_TYPES,
   isSweepResendableError,
+  JUDGED_VERDICT_EVENT_TYPES,
   REVIEW_STAGE_EVENT_TYPES,
   PUBLISH_FAILED_REASON,
   SWEEP_EXHAUSTED_REASON,
@@ -91,11 +92,17 @@ const VERDICT_EVENT_TYPE_BY_VERDICT: Record<
   error: CollectionEventType.REVIEW_AUTOMATED_ERROR,
 }
 
+const CURATOR_DECIDES_NOTICE =
+  'A curator rejected it before, so a curator decides.'
+
 const logger = createConsoleLogComponent().getLogger('AutoCuration')
 let warnedMissingTopic = false
 
 /** A line for the curators' channel, posted in the collection's review thread. */
 type CurationNotice = { collectionId: string; text: string }
+
+/** The content hash the chain has for each of a collection's items, by blockchain item id. */
+type OnChainHashes = Map<string, string>
 
 /** A run whose start is recorded; its request is sent to the validator once the collection lock is released. */
 type StartedValidation = {
@@ -106,10 +113,12 @@ type StartedValidation = {
   tooManyItems?: number
 }
 
-/** What a creator's request sends to the validator: the items changed since they were last judged. */
+/** What a creator's request sends to the validator: every item that would go live, or none when nothing changed. */
 export type SubmittedChanges = {
   collection: CollectionAttributes
   items: ItemAttributes[]
+  /** The ones that changed since they were last judged. */
+  editedItemIds: string[]
   previousStatus?: CurationStatus
   latestStartId?: string
   /** Past the owner's daily limit the changes go to a curator without an automated review. */
@@ -153,12 +162,13 @@ export function countValidationAttempts(
   return attempts
 }
 
-/** What a creator must not read: the id a validator result is matched by, and the validator's raw failures. */
+/** What a creator must not read: the id a validator result is matched by, its attestation and the raw failures. */
 export function redactCollectionEvent(
   event: CollectionEventAttributes
 ): CollectionEventAttributes {
   const payload = utils.omit<Record<string, unknown>>(event.payload, [
     'validationId',
+    'attestation',
   ])
   if (Array.isArray(payload.items)) {
     payload.items = payload.items.map((item) =>
@@ -287,7 +297,7 @@ export class AutoCurationService {
     ) {
       return null
     }
-    const items = await this.findItemsToSubmit(collection)
+    const { items, editedItemIds } = await this.findItemsToSubmit(collection)
     if (items.length > 0) {
       if (await this.isValidationInProgress(collectionId)) {
         throw new ValidationInProgressError(collectionId)
@@ -304,6 +314,7 @@ export class AutoCurationService {
     return {
       collection,
       items,
+      editedItemIds,
       previousStatus,
       latestStartId: latestStart?.id,
       limitReached,
@@ -320,7 +331,7 @@ export class AutoCurationService {
     ethAddress: string,
     note = ''
   ): Promise<void> {
-    const { collection, items, previousStatus } = changes
+    const { collection, items, editedItemIds, previousStatus } = changes
     try {
       if (items.length === 0) {
         if (previousStatus === CurationStatus.REJECTED) {
@@ -348,7 +359,7 @@ export class AutoCurationService {
           actor: CollectionEventActor.CREATOR,
           actor_address: ethAddress.toLowerCase(),
           payload: {
-            itemIds: items.map((item) => item.id),
+            itemIds: editedItemIds,
             ...(note ? { note } : {}),
           },
         })
@@ -407,8 +418,10 @@ export class AutoCurationService {
     collectionId: string,
     ethAddress: string
   ): Promise<CollectionEventAttributes> {
+    const collection = await this.getStandardCollection(collectionId)
+    const onChainHashes = await this.findOnChainHashes(collection)
     const started = await withCollectionLock(collectionId, () =>
-      this.doRequestValidation(collectionId, ethAddress)
+      this.doRequestValidation(collection, ethAddress, onChainHashes)
     )
     await this.sendValidation(started)
     // The caller is a creator: the id is what a validator result is matched by.
@@ -486,7 +499,8 @@ export class AutoCurationService {
       this.doHandleValidationResult(collectionId, result)
     )
     await sendNotices(notices)
-    // A rejection has no notice of its own (the validator's run summary says it in the thread); a notice syncs by itself.
+    // A rejection that acts has no notice of its own (the validator's run summary says it in the thread); a notice
+    // syncs by itself.
     if (!notices.some((notice) => notice.collectionId === collectionId)) {
       void syncCurationThread(collectionId)
     }
@@ -542,6 +556,7 @@ export class AutoCurationService {
           continue
         }
 
+        const onChainHashes = await this.fetchOnChainHashes(collection)
         let giveUpNotice: string | undefined
         const started = await withCollectionLock(collection.id, async () => {
           // A creator retry may have started a newer validation since the query ran.
@@ -575,7 +590,11 @@ export class AutoCurationService {
             return undefined
           }
 
-          const items = await this.findItemsToRevalidate(collection, staleStart)
+          const items = await this.findItemsToRevalidate(
+            collection,
+            onChainHashes,
+            staleStart
+          )
           return this.recordStart(collection, items, 'sweep')
         })
         await this.sendValidation(started)
@@ -603,8 +622,9 @@ export class AutoCurationService {
 
     for (const collection of await Collection.findPendingWithEditedItems()) {
       try {
+        const onChainHashes = await this.fetchOnChainHashes(collection)
         const started = await withCollectionLock(collection.id, () =>
-          this.doRevalidateEdited(collection)
+          this.doRevalidateEdited(collection, onChainHashes)
         )
         await this.sendValidation(started)
       } catch (error) {
@@ -676,7 +696,8 @@ export class AutoCurationService {
   }
 
   private async doRevalidateEdited(
-    collection: CollectionAttributes
+    collection: CollectionAttributes,
+    onChainHashes: OnChainHashes
   ): Promise<StartedValidation | undefined> {
     if (isTPCollection(collection)) {
       return undefined
@@ -688,13 +709,17 @@ export class AutoCurationService {
     if (latestCuration?.status !== CurationStatus.PENDING) {
       return undefined
     }
-    // Only a pass that is still where the review stands is refreshed: a run in flight already flags what changed under
-    // it, errors and hand-offs belong to the sweep or a curator, and a later decision or appeal to the curators.
+    // Only a verdict that is still where the review stands is refreshed (on a pending request, a rejection is an
+    // informational one): a run in flight already flags what changed under it, errors and hand-offs belong to the
+    // sweep or a curator, and a later decision or appeal to the curators.
     const latestStage = await CollectionEvent.findLatestByCollectionIdAndTypes(
       collection.id,
       REVIEW_STAGE_EVENT_TYPES
     )
-    if (latestStage?.type !== CollectionEventType.REVIEW_AUTOMATED_PASSED) {
+    if (
+      !latestStage ||
+      !JUDGED_VERDICT_EVENT_TYPES.includes(latestStage.type)
+    ) {
       return undefined
     }
     // Edit runs are not held against the creator, but are bounded like their requests.
@@ -717,13 +742,14 @@ export class AutoCurationService {
     )
     const editedItems: ItemAttributes[] = []
     for (const item of await Item.findOrderedByCollectionId(collection.id)) {
-      // The hash is only stored by a save after the publication, also one that changed nothing, so only an item a
-      // run judged has a version to compare with; the others are the chain's, which a change request validates.
+      // The hash is only stored by a save after the publication, also one that changed nothing. An item no run judged
+      // is compared with the chain: it was left out of the runs for being as the chain has it.
       if (
         item.blockchain_item_id !== null &&
         item.local_content_hash &&
-        item.id in judgedHashes &&
-        judgedHashes[item.id] !== item.local_content_hash
+        (judgedHashes[item.id] ??
+          onChainHashes.get(item.blockchain_item_id)) !==
+          item.local_content_hash
       ) {
         editedItems.push(item)
       }
@@ -731,14 +757,20 @@ export class AutoCurationService {
     if (editedItems.length === 0) {
       return undefined
     }
-    return this.recordStart(collection, editedItems, 'edit')
+    const items = await this.withChangedItems(
+      collection,
+      editedItems,
+      onChainHashes
+    )
+    return this.recordStart(collection, items, 'edit')
   }
 
   private async doRequestValidation(
-    collectionId: string,
-    ethAddress: string
+    collection: CollectionAttributes,
+    ethAddress: string,
+    onChainHashes: OnChainHashes | undefined
   ): Promise<StartedValidation> {
-    const collection = await this.getStandardCollection(collectionId)
+    const collectionId = collection.id
     const latestCuration = await CollectionCuration.findLatestByCollectionId(
       collectionId
     )
@@ -775,6 +807,7 @@ export class AutoCurationService {
         )
         const itemsToValidate = await this.findItemsToRetry(
           collection,
+          onChainHashes,
           latestStart
         )
         if (!itemsToValidate) {
@@ -895,13 +928,21 @@ export class AutoCurationService {
       }
     }
 
+    // A curator may also have rejected it while it ran, and the creator asked for another review since.
+    const informational =
+      latestStart.payload.informational === true ||
+      (await this.wasRejectedByCurator(collectionId))
+    const verdictPayload = informational
+      ? { ...result, informational: true }
+      : result
+
     // With the review flow off the verdict only feeds the timeline: nothing is decided in the validator's name.
     if (!(await this.isReviewFlowEnabled())) {
       await CollectionEvent.recordOnce({
         collection_id: collectionId,
         actor: CollectionEventActor.VALIDATOR,
         actor_address: null,
-        payload: result,
+        payload: verdictPayload,
         type: VERDICT_EVENT_TYPE_BY_VERDICT[result.verdict],
       })
       return notices
@@ -922,7 +963,9 @@ export class AutoCurationService {
       collection_id: collectionId,
       actor: CollectionEventActor.VALIDATOR,
       actor_address: null,
-      payload: staleItemIds.length ? { ...result, staleItemIds } : result,
+      payload: staleItemIds.length
+        ? { ...verdictPayload, staleItemIds }
+        : verdictPayload,
     }
     const stale = staleItemIds.length
       ? ` ${staleItemIds.length} item(s) changed while it ran, so it needs a new review.`
@@ -931,7 +974,7 @@ export class AutoCurationService {
     switch (result.verdict) {
       case 'passed': {
         // A pass supersedes the validator's own rejection, also when the retry could not reopen the request.
-        if (!decidedByCurator) {
+        if (!decidedByCurator && !informational) {
           await this.reopenValidatorRejection(collectionId)
         }
         const recorded = await CollectionEvent.recordOnce({
@@ -954,18 +997,32 @@ export class AutoCurationService {
             : `Automated review passed for collection ${describeCollection(
                 collection,
                 collectionId
-              )}. It is ready for a curator approval.`,
+              )}. ${
+                informational
+                  ? CURATOR_DECIDES_NOTICE
+                  : 'It is ready for a curator approval.'
+              }`,
         })
         break
       }
       case 'rejected': {
         // The curation goes first and the event last: the event is what marks a redelivery as done.
-        if (!decidedByCurator) {
+        if (!decidedByCurator && !informational) {
           await this.rejectByValidator(collectionId)
         }
-        await CollectionEvent.recordOnce({
+        const recorded = await CollectionEvent.recordOnce({
           ...event,
           type: CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+        })
+        if (!recorded || decidedByCurator || !informational) {
+          break
+        }
+        notices.push({
+          collectionId,
+          text: `Automated review found problems in collection ${describeCollection(
+            collection,
+            collectionId
+          )}. ${CURATOR_DECIDES_NOTICE}${stale}`,
         })
         break
       }
@@ -1110,6 +1167,25 @@ export class AutoCurationService {
     }
   }
 
+  /**
+   * Whether the last curator decision is a rejection: the next one is a curator's too, and a run only informs it. An
+   * appeal or a resubmission doesn't change it. Requests decided before the timeline existed only have their row.
+   */
+  private async wasRejectedByCurator(collectionId: string): Promise<boolean> {
+    const [event, curation] = await Promise.all([
+      CollectionEvent.findLatestByCollectionIdAndTypes(
+        collectionId,
+        HUMAN_DECISION_EVENT_TYPES
+      ),
+      CollectionCuration.findLatestDecidedByCurator(collectionId),
+    ])
+    return (
+      event?.type === CollectionEventType.REVIEW_REJECTED ||
+      curation?.status === CurationStatus.REJECTED
+    )
+  }
+
+  /** Runs under the collection lock, so the rule a run starts with is the one its verdict is applied by. */
   private async recordStart(
     collection: CollectionAttributes,
     items: ItemAttributes[],
@@ -1117,6 +1193,9 @@ export class AutoCurationService {
     ethAddress: string | null = null
   ): Promise<StartedValidation> {
     const validationId = uuid()
+    const informational = (await this.wasRejectedByCurator(collection.id))
+      ? { informational: true }
+      : {}
     // Hashing and building every item only to refuse the request for its size would slow the publish down.
     if (items.length > MAX_VALIDATION_ITEMS) {
       const event = await CollectionEvent.record({
@@ -1129,6 +1208,7 @@ export class AutoCurationService {
           trigger,
           itemIds: items.map((item) => item.id),
           contentHashes: {},
+          ...informational,
         },
       })
       return {
@@ -1153,6 +1233,7 @@ export class AutoCurationService {
         trigger,
         itemIds: items.map((item) => item.id),
         contentHashes,
+        ...informational,
       },
     })
     return { event, collection, manifest }
@@ -1173,7 +1254,10 @@ export class AutoCurationService {
         const items =
           trigger === 'publish'
             ? await Item.findOrderedByCollectionId(collection.id)
-            : await this.findChangedItems(collection)
+            : await this.findChangedItems(
+                collection,
+                await this.fetchOnChainHashes(collection)
+              )
         if (items.length === 0) {
           logger.info(
             `No changed items to validate in collection ${collection.id}`
@@ -1406,14 +1490,19 @@ export class AutoCurationService {
       : null
   }
 
-  /** A re-run validates the same items the previous run did, or everything if there is no previous run. */
+  /** A re-run validates the items of the previous run and any other that would go live, or everything without one. */
   private async findItemsToRevalidate(
     collection: CollectionAttributes,
-    previousStart?: CollectionEventAttributes
+    onChainHashes: OnChainHashes | undefined,
+    previousStart: CollectionEventAttributes
   ): Promise<ItemAttributes[]> {
-    const itemIds = previousStart?.payload.itemIds
+    const itemIds = previousStart.payload.itemIds
     if (Array.isArray(itemIds) && itemIds.length > 0) {
-      return Item.findByIds(itemIds)
+      return this.withChangedItems(
+        collection,
+        await Item.findByIds(itemIds),
+        onChainHashes
+      )
     }
     return Item.findOrderedByCollectionId(collection.id)
   }
@@ -1424,6 +1513,7 @@ export class AutoCurationService {
    */
   private async findItemsToRetry(
     collection: CollectionAttributes,
+    onChainHashes: OnChainHashes | undefined,
     latestStart?: CollectionEventAttributes
   ): Promise<ItemAttributes[] | null> {
     if (!latestStart) {
@@ -1434,12 +1524,8 @@ export class AutoCurationService {
       collection.id,
       latestStart.payload.validationId as string
     )
-    const previousItems = await this.findItemsToRevalidate(
-      collection,
-      latestStart
-    )
     if (isRetryableVerdict(verdict)) {
-      return previousItems
+      return this.findItemsToRevalidate(collection, onChainHashes, latestStart)
     }
     // The run was handed to a curator; retrying the same request would be refused for its size again.
     if (
@@ -1463,6 +1549,11 @@ export class AutoCurationService {
       return null
     }
 
+    const previousItems = await this.findItemsToRevalidate(
+      collection,
+      onChainHashes,
+      latestStart
+    )
     const changedIds = new Set(changedItems.map((item) => item.id))
     return [
       ...changedItems,
@@ -1470,64 +1561,89 @@ export class AutoCurationService {
     ]
   }
 
-  /** The items changed on chain's view and since the last run judged them: unchanged ones would get the same verdict. */
+  /**
+   * Every item that differs from the chain, so a pass covers all that would go live, or none when each was already
+   * judged as it is: they would get the same verdict.
+   */
   private async findItemsToSubmit(
     collection: CollectionAttributes
-  ): Promise<ItemAttributes[]> {
-    let changedItems: ItemAttributes[]
-    try {
-      changedItems = await this.findChangedItems(collection)
-    } catch (error) {
-      // Without the chain's hashes the past runs are the only baseline; the request must not fail on the graph.
-      logger.warn(
-        `Could not read the on-chain items of collection ${
-          collection.id
-        }, comparing with the past runs only: ${(error as Error).message}`
-      )
-      const items = await Item.findOrderedByCollectionId(collection.id)
-      changedItems = []
-      for (const item of items) {
-        if (item.blockchain_item_id !== null) {
-          changedItems.push({
-            ...item,
-            local_content_hash: await this.getContentHash(item, collection),
-          })
-        }
-      }
-    }
+  ): Promise<Pick<SubmittedChanges, 'items' | 'editedItemIds'>> {
+    const items = await this.findChangedItems(
+      collection,
+      await this.findOnChainHashes(collection)
+    )
     const judgedHashes = await CollectionEvent.findJudgedHashesByCollectionId(
       collection.id
     )
-    return changedItems.filter(
-      (item) => judgedHashes[item.id] !== item.local_content_hash
-    )
+    const editedItemIds = items
+      .filter((item) => judgedHashes[item.id] !== item.local_content_hash)
+      .map((item) => item.id)
+    return { items: editedItemIds.length > 0 ? items : [], editedItemIds }
   }
 
-  /** The items whose content differs from the chain, with the hash the manifest will carry. */
-  private async findChangedItems(
-    collection: CollectionAttributes
+  /** Adds the items that differ from the chain to the given ones, so a pass covers all that would go live. */
+  private async withChangedItems(
+    collection: CollectionAttributes,
+    items: ItemAttributes[],
+    onChainHashes: OnChainHashes | undefined
   ): Promise<ItemAttributes[]> {
-    const [items, remoteItems] = await Promise.all([
-      Item.findOrderedByCollectionId(collection.id),
-      collectionAPI.fetchItemsByContractAddress(collection.contract_address!),
-    ])
-    const remoteContentHashes = new Map(
+    const ids = new Set(items.map((item) => item.id))
+    const changedItems = await this.findChangedItems(collection, onChainHashes)
+    return [...items, ...changedItems.filter((item) => !ids.has(item.id))]
+  }
+
+  /**
+   * The items whose content differs from the chain, with the hash the manifest will carry. Without the chain's
+   * hashes, every item on chain.
+   */
+  private async findChangedItems(
+    collection: CollectionAttributes,
+    onChainHashes: OnChainHashes | undefined
+  ): Promise<ItemAttributes[]> {
+    const changedItems: ItemAttributes[] = []
+    for (const item of await Item.findOrderedByCollectionId(collection.id)) {
+      if (item.blockchain_item_id === null) {
+        continue
+      }
+      const localHash = await this.getContentHash(item, collection)
+      if (onChainHashes?.get(item.blockchain_item_id) !== localHash) {
+        changedItems.push({ ...item, local_content_hash: localHash })
+      }
+    }
+    return changedItems
+  }
+
+  private async fetchOnChainHashes(
+    collection: CollectionAttributes
+  ): Promise<OnChainHashes> {
+    const remoteItems = await collectionAPI.fetchItemsByContractAddress(
+      collection.contract_address!
+    )
+    return new Map(
       remoteItems.map((remoteItem) => [
         remoteItem.blockchainId,
         remoteItem.contentHash,
       ])
     )
-    const changedItems: ItemAttributes[] = []
-    for (const item of items) {
-      if (item.blockchain_item_id === null) {
-        continue
-      }
-      const localHash = await this.getContentHash(item, collection)
-      if (remoteContentHashes.get(item.blockchain_item_id) !== localHash) {
-        changedItems.push({ ...item, local_content_hash: localHash })
-      }
+  }
+
+  /**
+   * Undefined when the graph can't be read: a creator's request must not fail on it. Read before taking the collection lock,
+   * which other requests wait for less than a graph query may take.
+   */
+  private async findOnChainHashes(
+    collection: CollectionAttributes
+  ): Promise<OnChainHashes | undefined> {
+    try {
+      return await this.fetchOnChainHashes(collection)
+    } catch (error) {
+      logger.warn(
+        `Could not read the on-chain items of collection ${
+          collection.id
+        }, taking all of them as changed: ${(error as Error).message}`
+      )
+      return undefined
     }
-    return changedItems
   }
 
   /** The items whose content changed between the request and the verdict: the validator judged something else. */

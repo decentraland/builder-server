@@ -6,6 +6,7 @@ import {
   CollectionEventType,
   CollectionEventWithTotalCount,
   HUMAN_DECISION_EVENT_TYPES,
+  JUDGED_VERDICT_EVENT_TYPES,
   NewCollectionEvent,
 } from './CollectionEvent.types'
 
@@ -27,11 +28,6 @@ const FINAL_VERDICT_EVENT_TYPES = [
   CollectionEventType.REVIEW_AUTOMATED_PASSED,
   CollectionEventType.REVIEW_AUTOMATED_REJECTED,
   CollectionEventType.REVIEW_HUMAN_REQUIRED,
-]
-
-const JUDGED_VERDICT_EVENT_TYPES = [
-  CollectionEventType.REVIEW_AUTOMATED_PASSED,
-  CollectionEventType.REVIEW_AUTOMATED_REJECTED,
 ]
 
 /** A start whose items the validator checked: a verdict, or a hand-off of the items it cannot judge (it judged the rest). */

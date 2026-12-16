@@ -95,6 +95,7 @@ const mockFindStaleAutomatedStarted = CollectionEvent.findStaleAutomatedStarted 
 const mockFindJudgedHashes = CollectionEvent.findJudgedHashesByCollectionId as jest.Mock
 const mockFindVerdict = CollectionEvent.findVerdictByValidationId as jest.Mock
 const mockCountSweepStarts = CollectionEvent.countSweepStartsSinceManualStart as jest.Mock
+const mockFindLatestDecidedByCurator = CollectionCuration.findLatestDecidedByCurator as jest.Mock
 const mockFindLatestCuration = CollectionCuration.findLatestByCollectionId as jest.Mock
 const mockCreateCuration = CollectionCuration.create as jest.Mock
 const mockUpdateCuration = CollectionCuration.update as jest.Mock
@@ -399,6 +400,29 @@ describe('AutoCurationService', () => {
             })
           )
         })
+
+        describe('and an item left out of it differs from the chain', () => {
+          let otherItem: ItemAttributes
+
+          beforeEach(() => {
+            otherItem = { ...item, id: uuidv4(), blockchain_item_id: '7' }
+            mockFindItemsByCollection.mockResolvedValue([item, otherItem])
+            mockFetchRemoteItems.mockResolvedValue([])
+          })
+
+          it('should add it to the run', async () => {
+            await service.requestValidation(dbCollectionMock.id, ethAddress)
+
+            expect(mockSendValidation).toHaveBeenCalledWith(
+              expect.objectContaining({
+                items: [
+                  expect.objectContaining({ itemId: item.id }),
+                  expect.objectContaining({ itemId: otherItem.id }),
+                ],
+              })
+            )
+          })
+        })
       })
 
       describe('and the latest validation was too large to send', () => {
@@ -460,6 +484,45 @@ describe('AutoCurationService', () => {
             ],
           })
         )
+      })
+
+      describe('and another item differs from the chain since an earlier run judged it', () => {
+        let judgedItem: ItemAttributes
+
+        beforeEach(() => {
+          judgedItem = {
+            ...item,
+            id: uuidv4(),
+            blockchain_item_id: '7',
+            local_content_hash: 'judgedHash',
+          }
+          mockFindJudgedHashes.mockResolvedValue({
+            [item.id]: 'localHash',
+            [judgedItem.id]: 'judgedHash',
+          })
+          mockFindItemsByCollection.mockResolvedValue([
+            item,
+            editedItem,
+            judgedItem,
+          ])
+          mockFetchRemoteItems.mockResolvedValue([
+            {
+              ...itemFragmentMock,
+              blockchainId: '7',
+              contentHash: 'chainHash',
+            },
+          ])
+        })
+
+        it('should validate it too, since it would go live with them', async () => {
+          await service.requestValidation(dbCollectionMock.id, ethAddress)
+
+          expect(
+            mockSendValidation.mock.calls[0][0].items.map(
+              ({ itemId }: { itemId: string }) => itemId
+            )
+          ).toEqual([editedItem.id, item.id, judgedItem.id])
+        })
       })
 
       describe('and the edited item has no stored hash', () => {
@@ -706,6 +769,7 @@ describe('AutoCurationService', () => {
         )
 
         expect(mockFindItemsByIds).toHaveBeenCalledWith([item.id])
+        expect(event.payload).not.toHaveProperty('informational')
         expect(event.payload).toEqual(
           expect.objectContaining({ trigger: 'retry', itemIds: [item.id] })
         )
@@ -1322,6 +1386,113 @@ describe('AutoCurationService', () => {
       })
     })
 
+    describe('and the run started as informational, after a curator rejection', () => {
+      beforeEach(() => {
+        mockFindLatestEventByType.mockImplementation(async (_, type) =>
+          type === CollectionEventType.REVIEW_AUTOMATED_STARTED
+            ? buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
+                validationId: 'latestValidation',
+                informational: true,
+              })
+            : undefined
+        )
+      })
+
+      describe('and the verdict is rejected', () => {
+        beforeEach(() => {
+          result = { ...result, verdict: 'rejected' }
+        })
+
+        it('should leave the request pending, record the verdict as informational and tell the curators', async () => {
+          await service.handleValidationResult(dbCollectionMock.id, result)
+
+          expect(mockUpdateCuration).not.toHaveBeenCalled()
+          expect(mockCreateCuration).not.toHaveBeenCalled()
+          expect(mockRecordEventOnce).toHaveBeenCalledTimes(1)
+          expect(mockRecordEventOnce).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+              payload: { ...result, informational: true },
+            })
+          )
+          expect(mockNotifySlack).toHaveBeenCalledTimes(1)
+          expect(mockNotifySlack).toHaveBeenCalledWith(
+            dbCollectionMock.id,
+            expect.stringMatching(/found problems.*a curator decides/)
+          )
+        })
+
+        describe('and a redelivery of the verdict was already recorded', () => {
+          beforeEach(() => {
+            mockRecordEventOnce.mockResolvedValue(undefined)
+          })
+
+          it('should not tell the curators again', async () => {
+            await service.handleValidationResult(dbCollectionMock.id, result)
+
+            expect(mockNotifySlack).not.toHaveBeenCalled()
+          })
+        })
+      })
+
+      describe('and the verdict is passed', () => {
+        beforeEach(() => {
+          mockFindLatestCuration.mockResolvedValue({
+            id: 'curationId',
+            status: CurationStatus.REJECTED,
+            reviewed_by: VALIDATOR_REVIEWER,
+          })
+        })
+
+        it('should reopen nothing, record the verdict as informational and tell the curators', async () => {
+          await service.handleValidationResult(dbCollectionMock.id, result)
+
+          expect(mockUpdateCuration).not.toHaveBeenCalled()
+          expect(mockCreateCuration).not.toHaveBeenCalled()
+          expect(mockRecordEventOnce).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: CollectionEventType.REVIEW_AUTOMATED_PASSED,
+              payload: { ...result, informational: true },
+            })
+          )
+          expect(mockNotifySlack).toHaveBeenCalledWith(
+            dbCollectionMock.id,
+            expect.stringMatching(/passed.*a curator decides/)
+          )
+        })
+      })
+    })
+
+    describe('and a curator rejected it while it ran, and the creator appealed since', () => {
+      beforeEach(() => {
+        const rejection = {
+          ...buildEvent(CollectionEventType.REVIEW_REJECTED),
+          created_at: new Date(Date.now() + 1000),
+        }
+        mockFindLatestEventByType.mockImplementation(async (_, type) =>
+          type === CollectionEventType.REVIEW_AUTOMATED_STARTED
+            ? buildEvent(CollectionEventType.REVIEW_AUTOMATED_STARTED, {
+                validationId: 'latestValidation',
+              })
+            : type === CollectionEventType.REVIEW_REJECTED
+            ? rejection
+            : undefined
+        )
+        mockFindLatestEventByTypes.mockResolvedValue(rejection)
+      })
+
+      it('should record the pass as informational', async () => {
+        await service.handleValidationResult(dbCollectionMock.id, result)
+
+        expect(mockRecordEventOnce).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_AUTOMATED_PASSED,
+            payload: { ...result, informational: true },
+          })
+        )
+      })
+    })
+
     describe('and the collection name spans several lines', () => {
       beforeEach(() => {
         mockFindCollection.mockResolvedValue({
@@ -1578,6 +1749,7 @@ describe('AutoCurationService', () => {
       aiEvent = buildEvent(CollectionEventType.REVIEW_AUTOMATED_REJECTED, {
         validationId: 'secret',
         verdict: 'rejected',
+        attestation: { payload: '{}', signature: 'sha256=example' },
         items: [
           {
             itemId: item.id,
@@ -1607,7 +1779,7 @@ describe('AutoCurationService', () => {
     })
 
     describe('and the caller is not a committee member', () => {
-      it('should drop the validation ids and the validator failures of the automated review events and keep the rest', async () => {
+      it('should drop the validation ids, the attestations and the validator failures of the automated review events and keep the rest', async () => {
         const page = await service.getEvents(dbCollectionMock.id, 2, 2, false)
 
         expect(mockFindEventsPage).toHaveBeenCalledWith(
@@ -1638,7 +1810,7 @@ describe('AutoCurationService', () => {
     })
 
     describe('and the caller is a committee member', () => {
-      it('should keep the validation ids and the validator failures', async () => {
+      it('should keep the validation ids, the attestations and the validator failures', async () => {
         const page = await service.getEvents(dbCollectionMock.id, 1, 50, true)
 
         expect(page.results[0].payload).toEqual(aiEvent.payload)
@@ -1862,14 +2034,127 @@ describe('AutoCurationService', () => {
         ])
       })
 
-      it('should only send the item whose latest judgement differs from it', async () => {
+      it('should send both when one differs from its latest judgement, and record only that one as submitted', async () => {
         await submit(CurationStatus.APPROVED)
 
         expect(mockSendValidation).toHaveBeenCalledWith(
           expect.objectContaining({
-            items: [expect.objectContaining({ itemId: unchangedItem.id })],
+            items: [
+              expect.objectContaining({ itemId: unchangedItem.id }),
+              expect.objectContaining({ itemId: changedItem.id }),
+            ],
           })
         )
+        expect(mockRecordEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.CHANGES_SUBMITTED,
+            payload: { itemIds: [unchangedItem.id] },
+          })
+        )
+      })
+    })
+
+    describe('and an item was rejected as it is while only another one was edited', () => {
+      let rejectedItem: ItemAttributes
+      let editedItem: ItemAttributes
+
+      beforeEach(() => {
+        rejectedItem = { ...changedItem, local_content_hash: 'rejectedHash' }
+        editedItem = { ...unchangedItem, local_content_hash: 'fixedHash' }
+        mockFindItemsByCollection.mockResolvedValue([rejectedItem, editedItem])
+        mockFindJudgedHashes.mockResolvedValue({
+          [rejectedItem.id]: 'rejectedHash',
+          [editedItem.id]: 'brokenHash',
+        })
+      })
+
+      it('should validate the rejected item again with the edited one, so a pass covers both', async () => {
+        await submit(CurationStatus.REJECTED)
+
+        expect(mockRecordEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_AUTOMATED_STARTED,
+            payload: expect.objectContaining({
+              itemIds: [rejectedItem.id, editedItem.id],
+              contentHashes: {
+                [rejectedItem.id]: 'rejectedHash',
+                [editedItem.id]: 'fixedHash',
+              },
+            }),
+          })
+        )
+      })
+
+      describe('and the graph is down', () => {
+        beforeEach(() => {
+          mockFetchRemoteItems.mockRejectedValue(new Error('subgraph down'))
+        })
+
+        it('should still validate both', async () => {
+          await submit(CurationStatus.REJECTED)
+
+          expect(mockSendValidation).toHaveBeenCalledWith(
+            expect.objectContaining({
+              items: [
+                expect.objectContaining({ itemId: rejectedItem.id }),
+                expect.objectContaining({ itemId: editedItem.id }),
+              ],
+            })
+          )
+        })
+      })
+    })
+
+    describe.each([
+      [
+        'the last curator decision on the timeline is a rejection',
+        CollectionEventType.REVIEW_REJECTED,
+        undefined,
+        true,
+      ],
+      [
+        'a curator rejected it before the timeline existed',
+        undefined,
+        CurationStatus.REJECTED,
+        true,
+      ],
+      [
+        'a curator approved it after a rejection',
+        CollectionEventType.REVIEW_APPROVED,
+        CurationStatus.APPROVED,
+        false,
+      ],
+      ['no curator ever decided it', undefined, undefined, false],
+    ])('and %s', (_, eventType, rowStatus, informational) => {
+      beforeEach(() => {
+        mockFindLatestEventByTypes.mockResolvedValue(
+          eventType && buildEvent(eventType)
+        )
+        mockFindLatestDecidedByCurator.mockResolvedValue(
+          rowStatus && { id: 'curationId', status: rowStatus }
+        )
+      })
+
+      it(`should start ${
+        informational ? 'an informational run' : 'a run that decides'
+      }`, async () => {
+        await submit(CurationStatus.REJECTED)
+
+        const start = mockRecordEvent.mock.calls
+          .map(([event]) => event)
+          .find(
+            (event) =>
+              event.type === CollectionEventType.REVIEW_AUTOMATED_STARTED
+          )
+        expect(start.payload.informational).toBe(
+          informational ? true : undefined
+        )
+        expect(
+          mockFindLatestEventByTypes
+        ).toHaveBeenCalledWith(dbCollectionMock.id, [
+          CollectionEventType.REVIEW_APPROVED,
+          CollectionEventType.REVIEW_REJECTED,
+        ])
       })
     })
 
@@ -2020,6 +2305,8 @@ describe('AutoCurationService', () => {
       mockFindLatestEventByType.mockResolvedValue(staleStart)
       mockFindCollection.mockResolvedValue(dbCollectionMock)
       mockFindItemsByIds.mockResolvedValue([item])
+      mockFindItemsByCollection.mockResolvedValue([item])
+      mockFetchRemoteItems.mockResolvedValue([])
     })
 
     describe('and the feature flag is off', () => {
@@ -2068,6 +2355,63 @@ describe('AutoCurationService', () => {
           })
         )
         expect(mockSendValidation).toHaveBeenCalledTimes(1)
+      })
+
+      describe('and the graph is down', () => {
+        beforeEach(() => {
+          mockFetchRemoteItems.mockRejectedValue(new Error('subgraph down'))
+        })
+
+        it('should leave the re-send to the next sweep', async () => {
+          await service.sweepStaleValidations()
+
+          expect(mockRecordEvent).not.toHaveBeenCalled()
+          expect(mockSendValidation).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('and an item edited since the lost run differs from the chain', () => {
+        let editedItem: ItemAttributes
+
+        beforeEach(() => {
+          editedItem = { ...item, id: uuidv4(), blockchain_item_id: '7' }
+          mockFindItemsByCollection.mockResolvedValue([item, editedItem])
+          mockFetchRemoteItems.mockResolvedValue([])
+        })
+
+        it('should add it to the re-send', async () => {
+          await service.sweepStaleValidations()
+
+          expect(mockSendValidation).toHaveBeenCalledWith(
+            expect.objectContaining({
+              items: [
+                expect.objectContaining({ itemId: item.id }),
+                expect.objectContaining({ itemId: editedItem.id }),
+              ],
+            })
+          )
+        })
+      })
+
+      describe('and the last curator decision is a rejection', () => {
+        beforeEach(() => {
+          mockFindLatestEventByTypes.mockResolvedValue(
+            buildEvent(CollectionEventType.REVIEW_REJECTED)
+          )
+        })
+
+        it('should keep the run informational', async () => {
+          await service.sweepStaleValidations()
+
+          expect(mockRecordEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              payload: expect.objectContaining({
+                trigger: 'sweep',
+                informational: true,
+              }),
+            })
+          )
+        })
       })
 
       describe('and its verdict landed after the stale query ran', () => {
@@ -2622,6 +2966,14 @@ describe('AutoCurationService', () => {
       )
       mockFindEventsSince.mockResolvedValue([])
       mockFindItemsByCollection.mockResolvedValue([editedItem, untouchedItem])
+      mockFetchRemoteItems.mockResolvedValue([
+        {
+          ...itemFragmentMock,
+          blockchainId: '1',
+          contentHash: 'editedChainHash',
+        },
+        { ...itemFragmentMock, blockchainId: '2', contentHash: 'judgedHash' },
+      ])
     })
 
     describe('and the review flow is off', () => {
@@ -2640,7 +2992,7 @@ describe('AutoCurationService', () => {
     })
 
     describe('and an item changed since the validator passed the collection', () => {
-      it('should validate only the edited item, as an edit run', async () => {
+      it('should validate the edited item and not the one the chain has, as an edit run', async () => {
         await service.revalidateEditedCollections()
 
         expect(mockRecordEvent).toHaveBeenCalledWith(
@@ -2659,6 +3011,99 @@ describe('AutoCurationService', () => {
             items: [expect.objectContaining({ itemId: editedItem.id })],
           })
         )
+      })
+
+      describe('and another item, unchanged since it was judged, differs from the chain', () => {
+        beforeEach(() => {
+          mockFetchRemoteItems.mockResolvedValue([])
+        })
+
+        it('should validate both, so a pass covers the collection', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockSendValidation).toHaveBeenCalledWith(
+            expect.objectContaining({
+              items: [
+                expect.objectContaining({ itemId: editedItem.id }),
+                expect.objectContaining({ itemId: untouchedItem.id }),
+              ],
+            })
+          )
+        })
+      })
+
+      describe('and the review stands at an informational rejection', () => {
+        beforeEach(() => {
+          mockFindLatestEventByTypes.mockResolvedValue(
+            buildEvent(CollectionEventType.REVIEW_AUTOMATED_REJECTED, {
+              validationId: 'passedRun',
+              informational: true,
+            })
+          )
+        })
+
+        it('should refresh the verdict the curators read', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockSendValidation).toHaveBeenCalledTimes(1)
+        })
+      })
+
+      describe('and the graph is down', () => {
+        beforeEach(() => {
+          mockFetchRemoteItems.mockRejectedValue(new Error('subgraph down'))
+        })
+
+        it('should wait for the next sweep', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockRecordEvent).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('and the edit took it back to what the chain has', () => {
+        beforeEach(() => {
+          mockFetchRemoteItems.mockResolvedValue([
+            { ...itemFragmentMock, blockchainId: '1', contentHash: 'newHash' },
+            {
+              ...itemFragmentMock,
+              blockchainId: '2',
+              contentHash: 'judgedHash',
+            },
+          ])
+        })
+
+        it('should still judge it, so the next sweep does not find it edited', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockSendValidation).toHaveBeenCalledWith(
+            expect.objectContaining({
+              items: [expect.objectContaining({ itemId: editedItem.id })],
+            })
+          )
+        })
+      })
+
+      describe('and the last curator decision is a rejection', () => {
+        beforeEach(() => {
+          mockFindLatestDecidedByCurator.mockResolvedValue({
+            id: 'rejectedCurationId',
+            status: CurationStatus.REJECTED,
+          })
+        })
+
+        it('should keep the run informational', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockRecordEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              payload: expect.objectContaining({
+                trigger: 'edit',
+                informational: true,
+              }),
+            })
+          )
+        })
       })
     })
 
@@ -2692,11 +3137,35 @@ describe('AutoCurationService', () => {
         ])
       })
 
-      it('should leave it as the chain has it, without validating the collection again', async () => {
-        await service.revalidateEditedCollections()
+      describe('and it is as the chain has it', () => {
+        beforeEach(() => {
+          mockFetchRemoteItems.mockResolvedValue([
+            {
+              ...itemFragmentMock,
+              blockchainId: '3',
+              contentHash: 'chainHash',
+            },
+          ])
+        })
 
-        expect(mockRecordEvent).not.toHaveBeenCalled()
-        expect(mockSendValidation).not.toHaveBeenCalled()
+        it('should not validate the collection again', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockRecordEvent).not.toHaveBeenCalled()
+          expect(mockSendValidation).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('and it differs from the chain', () => {
+        it('should validate it, since the pass does not cover it', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(
+            mockSendValidation.mock.calls[0][0].items.map(
+              ({ itemId }: { itemId: string }) => itemId
+            )
+          ).toContain('neverJudged')
+        })
       })
     })
 
@@ -2732,10 +3201,6 @@ describe('AutoCurationService', () => {
 
     describe.each([
       ['a run is in flight', CollectionEventType.REVIEW_AUTOMATED_STARTED],
-      [
-        'the latest run was rejected',
-        CollectionEventType.REVIEW_AUTOMATED_REJECTED,
-      ],
       [
         'the latest run ended in an error',
         CollectionEventType.REVIEW_AUTOMATED_ERROR,

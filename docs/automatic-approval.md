@@ -31,6 +31,9 @@ Anything else ends in `review.human_required` with `reason: 'approval_failed'` a
 network, relayer or Catalyst failure after four attempts, and silence after 6 hours. A curator's approval resumes
 whatever was left halfway. An item edited meanwhile stops the approval too, and the sweep validates it again.
 
+An item that the validator's AI left to a person (`doubtedContentHash` in its result) stays with a curator until its content
+changes, whatever a later validation says.
+
 Only a decision stops an approval: assigning a curator doesn't, as it doesn't stop a validator's verdict.
 
 The wallet is a member of the Curators Committee and holds no funds: it signs meta-transactions that Decentraland's

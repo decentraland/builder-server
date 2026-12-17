@@ -312,6 +312,19 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
     return events[0]
   }
 
+  /** The item contents that the validator's AI left to a person, in any validation of the collection. */
+  static async findDoubtedContentHashes(
+    collectionId: string
+  ): Promise<Set<string>> {
+    const rows = await this.query<{ hash: string }>(SQL`
+      SELECT DISTINCT payload->>'doubtedContentHash' AS hash
+        FROM ${raw(this.tableName)}
+        WHERE collection_id = ${collectionId}
+          AND type = ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
+          AND payload->>'doubtedContentHash' IS NOT NULL`)
+    return new Set(rows.map(({ hash }) => hash))
+  }
+
   /** Latest starts within the window that got a retryable error or are older than the threshold, with no final verdict and no later curator decision. */
   static findStaleAutomatedStarted(
     olderThan: Date,

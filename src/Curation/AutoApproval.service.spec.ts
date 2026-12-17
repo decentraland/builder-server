@@ -52,6 +52,7 @@ const mockHash = calculateItemContentHash as jest.Mock
 const mockRecord = CollectionEvent.record as jest.Mock
 const mockStage = CollectionEvent.findLatestByCollectionIdAndTypes as jest.Mock
 const mockVerdict = CollectionEvent.findVerdictByValidationId as jest.Mock
+const mockDoubted = CollectionEvent.findDoubtedContentHashes as jest.Mock
 const mockCount = CollectionEvent.countByTypeSince as jest.Mock
 const mockFindRequest = CollectionEvent.findApprovalRequest as jest.Mock
 const mockFindOpen = CollectionEvent.findOpenApprovalRequests as jest.Mock
@@ -139,6 +140,7 @@ describe('AutoApprovalService', () => {
     mockHash.mockImplementation(async (item) => `hash-${item.id}`)
     mockStage.mockImplementation(async () => pass)
     mockVerdict.mockImplementation(async () => pass)
+    mockDoubted.mockResolvedValue(new Set())
     mockCount.mockResolvedValue(0)
     mockFindRequest.mockImplementation(async () => request)
     mockCuration.mockResolvedValue({
@@ -269,6 +271,18 @@ describe('AutoApprovalService', () => {
       await expectRefusal('item-1 was not validated')
     })
 
+    it('should refuse an item the AI doubted while it is unchanged', async () => {
+      mockDoubted.mockResolvedValue(new Set(['hash-item-1']))
+      await expectRefusal('left item item-1 to a curator before')
+    })
+
+    it('should request the approval once the doubted item has changed', async () => {
+      mockDoubted.mockResolvedValue(new Set(['hash-item-1-before']))
+      await expect(
+        service.request(collectionId, validationId)
+      ).resolves.toEqual({ requested: true })
+    })
+
     it('should refuse when the chain has other items', async () => {
       remoteItems.push({ blockchainId: '2', contentHash: '' })
       await expectRefusal('not the ones on chain')
@@ -357,6 +371,13 @@ describe('AutoApprovalService', () => {
         items[1].contents['game.js'] = 'code'
         items[1].contents['video.mp4'] = 'newVideo'
         await expectRefusal('smart wearable')
+      })
+
+      it('should ignore a doubt about an item that a curator already put live', async () => {
+        mockDoubted.mockResolvedValue(new Set(['hash-item-1']))
+        await expect(
+          service.request(collectionId, validationId)
+        ).resolves.toEqual({ requested: true })
       })
 
       it('should refuse when nothing differs from the chain', async () => {

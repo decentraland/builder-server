@@ -163,13 +163,14 @@ export function countValidationAttempts(
   return attempts
 }
 
-/** What a creator must not read: the id a validator result is matched by, its attestation and the raw failures. */
+/** What a creator must not read: the id a validator result is matched by, its attestation, what its AI doubted and the raw failures. */
 export function redactCollectionEvent(
   event: CollectionEventAttributes
 ): CollectionEventAttributes {
   const payload = utils.omit<Record<string, unknown>>(event.payload, [
     'validationId',
     'attestation',
+    'doubtedContentHash',
     'detail',
   ])
   if (Array.isArray(payload.items)) {

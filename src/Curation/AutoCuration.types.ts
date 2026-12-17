@@ -80,6 +80,8 @@ export type ValidationResult = {
   // Only with verdict "error": whether sending the collection again may decide it.
   retryable?: boolean
   attestation?: VerdictAttestation
+  // Only with an unsigned pass: the item content that the validator's AI left to a person.
+  doubtedContentHash?: string
 }
 
 export const UNSUPPORTED_VALIDATION_REASON = 'unsupported'
@@ -125,6 +127,7 @@ export const validationResultSchema = Object.freeze({
       required: ['payload', 'signature'],
       additionalProperties: false,
     },
+    doubtedContentHash: token,
     items: {
       type: 'array',
       maxItems: MAX_VALIDATION_ITEMS,

@@ -459,6 +459,9 @@ export class AutoApprovalService {
       return { blocker: 'its items are not the ones on chain' }
     }
 
+    const doubted = await CollectionEvent.findDoubtedContentHashes(
+      collection.id
+    )
     const items: ItemAttributes[] = []
     for (const remoteItem of chain.items) {
       const item = itemsByTokenId.get(remoteItem.blockchainId)
@@ -480,6 +483,12 @@ export class AutoApprovalService {
       }
       if (attested.get(item.id) !== contentHash) {
         return { blocker: `item ${item.id} was not validated as it is now` }
+      }
+      // Another try may clear the same content by chance. Changed content has another hash, so it gets a new review.
+      if (doubted.has(contentHash)) {
+        return {
+          blocker: `the AI review left item ${item.id} to a curator before and it has not changed`,
+        }
       }
       if (!item.contents[IMAGE_PATH]) {
         return { blocker: `item ${item.id} has no ${IMAGE_PATH}` }

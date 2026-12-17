@@ -1804,6 +1804,7 @@ describe('AutoCurationService', () => {
         validationId: 'secret',
         verdict: 'rejected',
         attestation: { payload: '{}', signature: 'sha256=example' },
+        doubtedContentHash: 'aHash',
         items: [
           {
             itemId: item.id,

@@ -143,12 +143,13 @@ describe('the Committee chain', () => {
       const other = '0x2222222222222222222222222222222222222222'
       const getLogs = jest
         .spyOn(provider, 'getLogs')
-        .mockImplementation(async ({ fromBlock }: any) =>
-          fromBlock === latest - 43200
+        // `Date.now()` moves on during the call, so the ranges may start a block later than the test computes
+        .mockImplementation(async ({ fromBlock, toBlock }: any) =>
+          fromBlock <= latest - 43200 && toBlock >= latest - 43200
             ? ([
-                executed(wallet.address, COLLECTION, fromBlock),
-                executed(wallet.address, COLLECTION, fromBlock),
-                executed(other, other, fromBlock),
+                executed(wallet.address, COLLECTION, latest - 43200),
+                executed(wallet.address, COLLECTION, latest - 43200),
+                executed(other, other, latest - 43200),
               ] as any)
             : []
         )

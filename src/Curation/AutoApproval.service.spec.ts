@@ -710,6 +710,17 @@ describe('AutoApprovalService', () => {
       expect(mockWake).not.toHaveBeenCalled()
     })
 
+    it('should hand one that never finished to a curator while the graph is down', async () => {
+      mockFetchItems.mockResolvedValue([])
+      open(APPROVAL_TIMEOUT_MS + 1000)
+      await service.sweep()
+      expect(mockRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: CollectionEventType.REVIEW_HUMAN_REQUIRED,
+        })
+      )
+    })
+
     it('should not keep creators waiting once the flag is off', async () => {
       mockFlag.mockResolvedValue(false)
       open(APPROVAL_WAKE_AFTER_MS + 1000)

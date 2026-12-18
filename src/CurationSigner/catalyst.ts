@@ -7,6 +7,7 @@ import {
 } from 'dcl-catalyst-client/dist/client/ContentClient'
 import { buildEntityAndFile } from 'dcl-catalyst-client/dist/client/utils/DeploymentBuilder'
 import { ApprovalPlanItem } from '../Curation/AutoApproval.types'
+import { ApprovalRefusedError } from './errors'
 import { WalletSigner } from './kmsSigner'
 import { hashEntity } from './verdict'
 
@@ -54,7 +55,7 @@ export class CatalystDeployer {
       const file =
         hash &&
         (await downloadContent(this.fetcher, this.builderFilesUrl, hash))
-      if (file && hasPropArmature(file)) {
+      if (file && readsAsPropArmature(item, file)) {
         return true
       }
     }
@@ -107,6 +108,22 @@ export class CatalystDeployer {
 const PROP_ARMATURE_NAME = 'Armature_Prop'
 
 /** Reads the node names of a binary or text glTF. */
+function readsAsPropArmature(
+  item: ApprovalPlanItem,
+  file: Uint8Array
+): boolean {
+  try {
+    return hasPropArmature(file)
+  } catch (error) {
+    // Reading it again gives the same answer.
+    throw new ApprovalRefusedError(
+      `the model of item ${item.itemId} could not be read: ${
+        (error as Error).message
+      }`
+    )
+  }
+}
+
 export function hasPropArmature(file: Uint8Array): boolean {
   const bytes = Buffer.from(file)
   const isBinary = bytes.toString('utf8', 0, 4) === 'glTF'

@@ -15,6 +15,9 @@ import { AttestationPayload, verifyPlan } from './verdict'
 const POLL_MS = 10 * 1000
 const INDEXER_TIMEOUT_MS = 10 * 60 * 1000
 const CATALYST_TIMEOUT_MS = 5 * 60 * 1000
+// The Catalyst accepts a deployment its signer could make 5 minutes before it, by the blocks subgraph's clock: until
+// the hashes are that old, the creator can still put other content live. The rest covers the subgraph's lag.
+export const CREATOR_DEPLOY_GRACE_MS = 7 * 60 * 1000
 
 export type ApprovalDeps = {
   builder: Pick<BuilderClient, 'getPlan' | 'sendResult'>
@@ -87,7 +90,7 @@ export async function approveCollection(
     const entries: RescueEntry[] = []
     for (const item of items) {
       if (!props.has(item.contentHash)) {
-        props.set(item.contentHash, await catalyst.hasProps(item))
+        props.set(item.contentHash, await withTimeout(catalyst.hasProps(item)))
       }
       entries.push(toRescueEntry(item, props.get(item.contentHash)!))
     }
@@ -124,6 +127,7 @@ export async function approveCollection(
       items.every((item) => item.indexedContentHash === item.contentHash),
     'the new content hashes'
   )
+  const hashesSeenAt = Date.now()
 
   const toDeploy = await withTimeout(catalyst.findItemsToDeploy(plan.items))
   for (const item of toDeploy) {
@@ -132,6 +136,17 @@ export async function approveCollection(
   }
 
   if (!onChain.isApproved) {
+    const wait = hashesSeenAt + CREATOR_DEPLOY_GRACE_MS - Date.now()
+    if (wait > 0) {
+      log('Waiting until only the Committee can deploy its items')
+      await sleep(wait)
+    }
+    for (const item of await withTimeout(
+      catalyst.findItemsToDeploy(plan.items)
+    )) {
+      log(`Deploying item ${item.itemId} again: other content is live`)
+      await withTimeout(catalyst.deploy(item))
+    }
     // The last look before anyone can mint. The plan goes last, so that a curator's rejection still counts.
     await checkEnabled()
     const latest = await chain.readCollection(address)
@@ -159,7 +174,10 @@ function withTimeout<T>(task: Promise<T>): Promise<T> {
     task,
     new Promise<never>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error('the Catalyst did not answer in time')),
+        () =>
+          reject(
+            new Error('the Catalyst or the storage did not answer in time')
+          ),
         CATALYST_TIMEOUT_MS
       )
     }),

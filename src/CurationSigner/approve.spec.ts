@@ -4,7 +4,7 @@ import {
   ApprovalPlan,
   ApprovalPlanItem,
 } from '../Curation/AutoApproval.types'
-import { approveCollection } from './approve'
+import { approveCollection, CREATOR_DEPLOY_GRACE_MS } from './approve'
 import { hasPropArmature } from './catalyst'
 import { OnChainCollection } from './chain'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
@@ -90,6 +90,7 @@ describe('the approval job', () => {
     chain: any
     catalyst: any
     isEnabled: jest.Mock
+    sleep: jest.Mock
   }
 
   const index = () => {
@@ -239,6 +240,42 @@ describe('the approval job', () => {
       expect(jobDeps.builder.sendResult).toHaveBeenCalledWith(message, {
         status: 'approved',
       })
+    })
+
+    it('should wait out the Catalyst grace and deploy again what the creator put live meanwhile, before opening it', async () => {
+      jobDeps.sleep.mockImplementation(async (ms: number) => {
+        if (ms >= 60 * 1000) {
+          steps.push('wait')
+          // the creator's own entity for item-1, still accepted by the Catalyst's 5-minute grace
+          deployed.delete('item-1')
+        }
+      })
+
+      await approveCollection(message, deps)
+
+      expect(steps).toEqual([
+        'rescue',
+        'deploy item-0',
+        'deploy item-1',
+        'wait',
+        'deploy item-1',
+        'approve',
+      ])
+      const waited = jobDeps.sleep.mock.calls
+        .map(([ms]: [number]) => ms)
+        .find((ms: number) => ms >= 60 * 1000)
+      expect(waited).toBeGreaterThan(CREATOR_DEPLOY_GRACE_MS - 5000)
+      expect(waited).toBeLessThanOrEqual(CREATOR_DEPLOY_GRACE_MS)
+    })
+
+    it('should not wait for a collection that is already approved: its creator cannot deploy', async () => {
+      onChain.isApproved = true
+      plan.wasApproved = true
+      await approveCollection(message, deps)
+      expect(steps).not.toContain('wait')
+      expect(
+        jobDeps.sleep.mock.calls.some(([ms]: [number]) => ms >= 60 * 1000)
+      ).toBe(false)
     })
 
     it('should do nothing twice when it resumes', async () => {

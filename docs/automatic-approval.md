@@ -17,7 +17,9 @@ separate job, which is the only one that can use the wallet, checks the validato
    creators' site writes.
 4. It follows the order of a curator's approval: `rescueItems` (the new hashes), wait for the graph, deploy to the
    Catalyst, `setApproved(true)`. The last transaction writes the items again along with the approval, because until
-   then the creator can change their texts through the contract. It asks for the plan again before opening the
+   then the creator can change their texts through the contract. Before opening a new collection it waits 7 minutes
+   from the new hashes and deploys again whatever differs: the Catalyst accepts a deployment its signer could make 5
+   minutes earlier, so until then the creator can still put other content live. It asks for the plan again before opening the
    collection, so a curator's rejection or the flag stop it. A collection that was open when the approval was requested
    is never opened again: if it no longer is, a curator disabled it. Steps already done are skipped, so a second attempt
    resumes the first.

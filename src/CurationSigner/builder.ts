@@ -5,8 +5,8 @@ import {
   ApprovalMessage,
   ApprovalPlan,
   ApprovalResult,
+  hashBody,
 } from '../Curation/AutoApproval.types'
-import { hashBody } from '../Curation/AutoApproval.types'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { WalletSigner } from './kmsSigner'
 
@@ -26,7 +26,13 @@ export class BuilderClient {
     message: ApprovalMessage,
     result: ApprovalResult
   ): Promise<void> {
-    await this.request('POST', `${getPath(message)}/result`, result)
+    const response = await this.request(
+      'POST',
+      `${getPath(message)}/result`,
+      result
+    )
+    // An unread body keeps its keep-alive socket busy.
+    await response.text()
   }
 
   private async request(

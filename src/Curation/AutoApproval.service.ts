@@ -554,9 +554,10 @@ export class AutoApprovalService {
     if ((await this.findStage(collection.id))?.id !== request.id) {
       return
     }
+    // While the graph is down a curator takes it: recordLateApprovals finds an approval that went through after all.
     if (
       request.payload.wasApproved !== true &&
-      (await this.isLive(request, collection))
+      (await this.isLive(request, collection).catch(() => false))
     ) {
       await this.finish(request)
       return

@@ -354,7 +354,7 @@ export class AutoCurationService {
         // The checks ran before the request was stored: a concurrent request may have started a run since.
         if (await this.wasOvertaken(changes)) {
           logger.warn(
-            `Not validating the changes of collection ${collection.id} again: another request started a run or used the daily limit meanwhile`
+            `Not validating the changes of collection ${collection.id} again: another request started a run or an approval meanwhile`
           )
           return undefined
         }
@@ -1157,6 +1157,14 @@ export class AutoCurationService {
    */
   private async wasOvertaken(changes: SubmittedChanges): Promise<boolean> {
     const collectionId = changes.collection.id
+    // A pass that arrived meanwhile is being approved. The edit stops that approval, and the sweep validates it then.
+    const stage = await CollectionEvent.findLatestByCollectionIdAndTypes(
+      collectionId,
+      REVIEW_STAGE_EVENT_TYPES
+    )
+    if (stage?.type === CollectionEventType.REVIEW_APPROVAL_REQUESTED) {
+      return true
+    }
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED

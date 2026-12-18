@@ -1965,6 +1965,24 @@ describe('AutoCurationService', () => {
         })
       })
 
+      describe('and its pass is being approved', () => {
+        beforeEach(() => {
+          trigger = 'edit'
+          mockFindLatestEventByTypes.mockResolvedValue(
+            buildEvent(CollectionEventType.REVIEW_APPROVAL_REQUESTED, {
+              approvalId: 'approval-1',
+            })
+          )
+        })
+
+        it('should leave the changes to stop the approval, and not start a run', async () => {
+          await service.onChangesSubmitted(changes, ethAddress)
+
+          expect(mockRecordEvent).not.toHaveBeenCalled()
+          expect(mockSendValidation).not.toHaveBeenCalled()
+        })
+      })
+
       describe('and the sweep started it', () => {
         beforeEach(() => {
           trigger = 'sweep'

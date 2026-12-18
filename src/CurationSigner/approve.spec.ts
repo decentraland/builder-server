@@ -84,7 +84,13 @@ describe('the approval job', () => {
   let deployed: Set<string>
   let steps: string[]
   let deps: jest.Mocked<JobDeps['builder']> & any
-  let jobDeps: JobDeps & { queue: any; builder: any; chain: any; catalyst: any }
+  let jobDeps: JobDeps & {
+    queue: any
+    builder: any
+    chain: any
+    catalyst: any
+    isEnabled: jest.Mock
+  }
 
   const index = () => {
     for (const item of plan.items) {
@@ -121,6 +127,7 @@ describe('the approval job', () => {
       collectionBaseURI: BASE_URI,
       log: jest.fn(),
       sleep: jest.fn(async () => undefined),
+      isEnabled: jest.fn(async () => true),
       shouldStop: () => false,
       queue: {
         receive: jest.fn(async () => queued.shift()),
@@ -149,6 +156,7 @@ describe('the approval job', () => {
           steps.push('approve')
           onChain.isApproved = true
         }),
+        collectionsManagedSince: jest.fn(async () => new Set<string>()),
       },
       catalyst: {
         findItemsToDeploy: jest.fn(async (items: ApprovalPlanItem[]) =>
@@ -165,6 +173,48 @@ describe('the approval job', () => {
   })
 
   describe('when approving a new collection', () => {
+    it('should not touch the chain while automatic approvals are off, whatever the Builder says', async () => {
+      jobDeps.isEnabled.mockResolvedValue(false)
+      await expect(approveCollection(message, deps)).rejects.toThrow(
+        ApprovalRefusedError
+      )
+      expect(steps).toEqual([])
+    })
+
+    it('should not open it once automatic approvals were turned off meanwhile', async () => {
+      jobDeps.isEnabled.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+      await expect(approveCollection(message, deps)).rejects.toThrow(
+        'turned off'
+      )
+      expect(steps).not.toContain('approve')
+    })
+
+    it("should stop at the wallet's own limit, read from the chain, apart from the Builder's", async () => {
+      const others = Array.from(
+        { length: 50 },
+        (_, i) => `0x${String(i).padStart(40, '0')}`
+      )
+      jobDeps.chain.collectionsManagedSince.mockResolvedValue(new Set(others))
+      await expect(approveCollection(message, deps)).rejects.toThrow(
+        'the limit is 50'
+      )
+      expect(steps).toEqual([])
+      const [since] = jobDeps.chain.collectionsManagedSince.mock.calls[0]
+      expect(Date.now() - since).toBeGreaterThanOrEqual(24 * 3600 * 1000)
+    })
+
+    it('should not count the collection it resumes against the limit', async () => {
+      const others = Array.from(
+        { length: 49 },
+        (_, i) => `0x${String(i).padStart(40, '0')}`
+      )
+      jobDeps.chain.collectionsManagedSince.mockResolvedValue(
+        new Set([...others, CONTRACT.toLowerCase()])
+      )
+      await approveCollection(message, deps)
+      expect(steps).toContain('approve')
+    })
+
     it('should write the hashes, deploy the items and only then open it', async () => {
       await approveCollection(message, deps)
 
@@ -316,7 +366,7 @@ describe('the approval job', () => {
         'the verdict lasts longer than the validator makes it',
         () => {
           plan.attestation = attest(plan.items, {
-            expiresAt: Date.now() + 25 * 3600 * 1000,
+            expiresAt: Date.now() + 7 * 3600 * 1000,
           })
         },
         'lasts too long',

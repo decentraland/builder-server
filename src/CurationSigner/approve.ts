@@ -1,7 +1,9 @@
 import {
+  APPROVAL_LIMIT_WINDOW_MS,
   ApprovalMessage,
   ApprovalPlan,
   ApprovalPlanItem,
+  MAX_DAILY_APPROVALS,
 } from '../Curation/AutoApproval.types'
 import { BuilderClient } from './builder'
 import { CatalystDeployer } from './catalyst'
@@ -16,11 +18,16 @@ const CATALYST_TIMEOUT_MS = 5 * 60 * 1000
 
 export type ApprovalDeps = {
   builder: Pick<BuilderClient, 'getPlan' | 'sendResult'>
-  chain: Pick<CommitteeChain, 'readCollection' | 'rescueItems' | 'approve'>
+  chain: Pick<
+    CommitteeChain,
+    'readCollection' | 'rescueItems' | 'approve' | 'collectionsManagedSince'
+  >
   catalyst: Pick<CatalystDeployer, 'findItemsToDeploy' | 'deploy' | 'hasProps'>
   verdictSecret: string
   /** Where the tokens' metadata is served, which the creator writes when publishing. */
   collectionBaseURI: string
+  /** The kill switch, read here too: the job does not take the Builder's word that it is on. */
+  isEnabled: () => Promise<boolean>
   log: (message: string) => void
   sleep: (ms: number) => Promise<void>
 }
@@ -66,6 +73,13 @@ export async function approveCollection(
     throw new Error(`${description} was not indexed in time`)
   }
 
+  const checkEnabled = async () => {
+    if (!(await deps.isEnabled())) {
+      throw new ApprovalRefusedError('automatic approvals are turned off')
+    }
+  }
+
+  await checkEnabled()
   let plan = await getVerifiedPlan()
   const address = plan.contractAddress
   const props = new Map<string, boolean>()
@@ -86,6 +100,16 @@ export async function approveCollection(
   }
   if (!onChain.isApproved) {
     checkCollectionTexts(onChain, verdict!, deps.collectionBaseURI)
+  }
+  const recent = await chain.collectionsManagedSince(
+    Date.now() - APPROVAL_LIMIT_WINDOW_MS
+  )
+  // Resuming an approval this wallet started doesn't count twice.
+  recent.delete(address.toLowerCase())
+  if (recent.size >= MAX_DAILY_APPROVALS) {
+    throw new ApprovalRefusedError(
+      `the wallet already changed ${recent.size} collections in 24 hours, the limit is ${MAX_DAILY_APPROVALS}`
+    )
   }
 
   const toRescue = plan.items.filter(
@@ -109,6 +133,7 @@ export async function approveCollection(
 
   if (!onChain.isApproved) {
     // The last look before anyone can mint. The plan goes last, so that a curator's rejection still counts.
+    await checkEnabled()
     const latest = await chain.readCollection(address)
     plan = await getVerifiedPlan()
     checkCoverage(plan, latest)

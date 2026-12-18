@@ -8,6 +8,8 @@ import { runJob } from './CurationSigner/job'
 import { KmsSigner } from './CurationSigner/kmsSigner'
 import { WorkQueue } from './CurationSigner/workQueue'
 import { getMappedChainIdForCurrentChainName } from './ethereum/utils'
+import { AUTOMATIC_APPROVAL_FEATURE_FLAG } from './Curation/AutoApproval.types'
+import { isFeatureFlagEnabled } from './utils/features'
 
 function requireEnv(name: string): string {
   const value = process.env[name]
@@ -64,6 +66,8 @@ async function main() {
     ),
     verdictSecret: requireEnv('VERDICT_SIGNING_SECRET'),
     collectionBaseURI: `${peerUrl}/lambdas/collections/standard/erc721/`,
+    // A new process has no flags cached: if the service can't be read, they read off and nothing is approved.
+    isEnabled: () => isFeatureFlagEnabled(AUTOMATIC_APPROVAL_FEATURE_FLAG),
     log: (message) => console.log(message),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     shouldStop: () => isStopping,

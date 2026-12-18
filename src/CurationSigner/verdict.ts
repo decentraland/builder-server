@@ -5,8 +5,8 @@ import { getCurrentNetworkURNProtocol } from '../ethereum/utils'
 import { ApprovalRefusedError } from './errors'
 
 const ATTESTATION_VERSION = 1
-// The validator's 24 hours, and some for its clock.
-const MAX_ATTESTATION_TTL_MS = (24 * 60 + 10) * 60 * 1000
+// The validator's 6 hours, as long as an approval may take, and some for its clock.
+const MAX_ATTESTATION_TTL_MS = (6 * 60 + 10) * 60 * 1000
 
 export type AttestationPayload = {
   version: number

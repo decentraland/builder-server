@@ -43,10 +43,13 @@ import {
   ApprovalStoppedError,
 } from './AutoCuration.errors'
 import {
+  APPROVAL_LIMIT_WINDOW_MS,
   ApprovalPlan,
   ApprovalPlanItem,
   ApprovalResult,
+  AUTOMATIC_APPROVAL_FEATURE_FLAG,
   MAX_APPROVAL_DETAIL_LENGTH,
+  MAX_DAILY_APPROVALS,
 } from './AutoApproval.types'
 import {
   enqueueApproval,
@@ -56,15 +59,11 @@ import {
 import { withCollectionLock } from './collectionLock'
 import { curationNotifications } from './notifications'
 
-// Resolved by isFeatureFlagEnabled as `builder-automatic-approval`. Off, it also stops the approvals under way.
-export const AUTOMATIC_APPROVAL_FEATURE_FLAG = 'automatic-approval'
-export const MAX_DAILY_APPROVALS = 50
-// A rolling window: a calendar day would allow twice the limit around midnight.
-const APPROVAL_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000
 // Approvals run one at a time, so the last of a full day's queue waits for hours.
 export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000
 // A job that died leaves its request in the queue, and nothing else would start another.
 export const APPROVAL_WAKE_AFTER_MS = 20 * 60 * 1000
+export { AUTOMATIC_APPROVAL_FEATURE_FLAG, MAX_DAILY_APPROVALS }
 const APPROVAL_REQUEUE_EVERY_MS = 60 * 60 * 1000
 const LATE_APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000
 

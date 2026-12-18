@@ -5,6 +5,9 @@ import { WalletSigner } from './kmsSigner'
 
 const RECEIPT_TIMEOUT_MS = 5 * 60 * 1000
 const RELAYER_TIMEOUT_MS = 2 * 60 * 1000
+// Public nodes cap a log query's range; a day on Polygon is about 43k blocks.
+const LOG_BLOCK_RANGE = 2000
+const FIND_BLOCK_ATTEMPTS = 5
 
 const META_TRANSACTION_TYPES = {
   MetaTransaction: [
@@ -17,6 +20,9 @@ const COMMITTEE_INTERFACE = new utils.Interface([
   'function getNonce(address user) view returns (uint256)',
   'function manageCollection(address collectionManager, address forwarder, address collection, bytes[] data)',
   'function executeMetaTransaction(address userAddress, bytes functionSignature, bytes32 sigR, bytes32 sigS, uint8 sigV) payable returns (bytes)',
+])
+const COMMITTEE_EVENTS = new utils.Interface([
+  'event MetaTransactionExecuted(address userAddress, address relayerAddress, bytes functionSignature)',
 ])
 const COLLECTION_INTERFACE = new utils.Interface([
   'function name() view returns (string)',
@@ -79,6 +85,40 @@ export class CommitteeChain {
       contentHashes.set(String(tokenId), item.contentHash)
     }
     return { name, symbol, baseURI, isApproved, contentHashes }
+  }
+
+  /** The collections this wallet changed through the Committee since `since`, as the chain records them. */
+  async collectionsManagedSince(since: number): Promise<Set<string>> {
+    const committee = getContract(ContractName.Committee, this.chainId).address
+    const wallet = (await this.signer.getAddress()).toLowerCase()
+    const latest = await this.provider.getBlockNumber()
+    const topic = COMMITTEE_EVENTS.getEventTopic('MetaTransactionExecuted')
+    const collections = new Set<string>()
+    for (
+      let fromBlock = await this.findBlockBefore(since, latest);
+      fromBlock <= latest;
+      fromBlock += LOG_BLOCK_RANGE
+    ) {
+      const logs = await this.provider.getLogs({
+        address: committee,
+        topics: [topic],
+        fromBlock,
+        toBlock: Math.min(fromBlock + LOG_BLOCK_RANGE - 1, latest),
+      })
+      for (const log of logs) {
+        const { userAddress, functionSignature } = COMMITTEE_EVENTS.parseLog(
+          log
+        ).args
+        if (String(userAddress).toLowerCase() === wallet) {
+          const [, , collection] = COMMITTEE_INTERFACE.decodeFunctionData(
+            'manageCollection',
+            functionSignature
+          )
+          collections.add(String(collection).toLowerCase())
+        }
+      }
+    }
+    return collections
   }
 
   rescueItems(address: string, entries: RescueEntry[]): Promise<void> {
@@ -180,5 +220,23 @@ export class CommitteeChain {
       )
     }
     return body.txHash
+  }
+
+  /** A block mined no later than `since`, so the window read is never shorter than asked. */
+  private async findBlockBefore(
+    since: number,
+    latest: number
+  ): Promise<number> {
+    // Polygon mines a block about every 2 s; stepping back a block a second overshoots whatever is missing.
+    let block = Math.max(0, latest - Math.ceil((Date.now() - since) / 2000))
+    for (let attempt = 0; attempt < FIND_BLOCK_ATTEMPTS; attempt++) {
+      const { timestamp } = await this.provider.getBlock(block)
+      const missingMs = timestamp * 1000 - since
+      if (missingMs <= 0 || block === 0) {
+        return block
+      }
+      block = Math.max(0, block - Math.ceil(missingMs / 1000))
+    }
+    throw new Error('could not find the block the approval limit counts from')
   }
 }

@@ -106,6 +106,85 @@ describe('the Committee chain', () => {
     )
   })
 
+  describe('when counting the collections the wallet changed', () => {
+    const EVENTS = new ethers.utils.Interface([
+      'event MetaTransactionExecuted(address userAddress, address relayerAddress, bytes functionSignature)',
+    ])
+    const executed = (
+      user: string,
+      collection: string,
+      blockNumber: number
+    ) => {
+      const fragment = EVENTS.getEvent('MetaTransactionExecuted')
+      const data = COMMITTEE.encodeFunctionData('manageCollection', [
+        COLLECTION,
+        COLLECTION,
+        collection,
+        [],
+      ])
+      return {
+        ...EVENTS.encodeEventLog(fragment, [user, COLLECTION, data]),
+        blockNumber,
+      }
+    }
+
+    it("should read the wallet's own transactions from a block old enough, in ranges a node accepts", async () => {
+      const now = Date.now()
+      const since = now - 24 * 3600 * 1000
+      const latest = 100000
+      jest.spyOn(provider, 'getBlockNumber').mockResolvedValue(latest)
+      // Blocks every 2 s up to now, so the first guess lands on `since` itself.
+      const getBlock = jest.spyOn(provider, 'getBlock').mockImplementation(
+        async (block: any) =>
+          ({
+            timestamp: Math.floor((now - (latest - block) * 2000) / 1000),
+          } as any)
+      )
+      const other = '0x2222222222222222222222222222222222222222'
+      const getLogs = jest
+        .spyOn(provider, 'getLogs')
+        .mockImplementation(async ({ fromBlock }: any) =>
+          fromBlock === latest - 43200
+            ? ([
+                executed(wallet.address, COLLECTION, fromBlock),
+                executed(wallet.address, COLLECTION, fromBlock),
+                executed(other, other, fromBlock),
+              ] as any)
+            : []
+        )
+
+      const collections = await chain.collectionsManagedSince(since)
+
+      expect(collections).toEqual(new Set([COLLECTION]))
+      expect(getBlock).toHaveBeenCalled()
+      const ranges = getLogs.mock.calls.map(([filter]: any) => filter)
+      expect(ranges[0].fromBlock).toBeLessThanOrEqual(latest - 43200)
+      expect(ranges[ranges.length - 1].toBlock).toBe(latest)
+      for (const { fromBlock, toBlock, address } of ranges) {
+        expect(toBlock - fromBlock).toBeLessThan(2000)
+        expect(address).toBe(getContract(ContractName.Committee, AMOY).address)
+      }
+    })
+
+    it('should go back further when blocks came faster than expected', async () => {
+      const now = Date.now()
+      const latest = 100000
+      jest.spyOn(provider, 'getBlockNumber').mockResolvedValue(latest)
+      // One block a second: the first guess covers only half the day.
+      jest.spyOn(provider, 'getBlock').mockImplementation(
+        async (block: any) =>
+          ({
+            timestamp: Math.floor((now - (latest - block) * 1000) / 1000),
+          } as any)
+      )
+      const getLogs = jest.spyOn(provider, 'getLogs').mockResolvedValue([])
+      await chain.collectionsManagedSince(now - 24 * 3600 * 1000)
+      expect((getLogs.mock.calls[0][0] as any).fromBlock).toBeLessThanOrEqual(
+        latest - 86400
+      )
+    })
+  })
+
   it('should send nothing when the simulation fails', async () => {
     simulate.mockImplementation(() => {
       throw new Error('CALLER_IS_NOT_A_MEMBER')

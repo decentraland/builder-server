@@ -44,6 +44,13 @@ export type ApprovalResult = {
 
 export const MAX_APPROVAL_DETAIL_LENGTH = 1000
 
+// Resolved by isFeatureFlagEnabled as `builder-automatic-approval`. Off, it also stops the approvals under way.
+export const AUTOMATIC_APPROVAL_FEATURE_FLAG = 'automatic-approval'
+/** Both the server and the job enforce it, the job from the chain, so neither alone can go past it. */
+export const MAX_DAILY_APPROVALS = 50
+// A rolling window: a calendar day would allow twice the limit around midnight.
+export const APPROVAL_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000
+
 export const approvalResultSchema = Object.freeze({
   type: 'object',
   properties: {

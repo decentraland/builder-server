@@ -308,14 +308,12 @@ describe('AutoApprovalService', () => {
 
     it('should refuse past the limit of the last 24 hours', async () => {
       mockCount.mockResolvedValue(MAX_DAILY_APPROVALS)
+      const before = Date.now()
       await expectRefusal(`limit of ${MAX_DAILY_APPROVALS}`)
+      const after = Date.now()
       const [, since] = mockCount.mock.calls[0]
-      expect(Date.now() - since.getTime()).toBeGreaterThanOrEqual(
-        24 * 60 * 60 * 1000 - 1000
-      )
-      expect(Date.now() - since.getTime()).toBeLessThanOrEqual(
-        24 * 60 * 60 * 1000
-      )
+      expect(since.getTime()).toBeGreaterThanOrEqual(before - 24 * 3600 * 1000)
+      expect(since.getTime()).toBeLessThanOrEqual(after - 24 * 3600 * 1000)
     })
 
     it('should leave it to a curator when the graph does not answer', async () => {

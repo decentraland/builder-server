@@ -39,6 +39,11 @@ Only a decision stops an approval: assigning a curator doesn't, as it doesn't st
 The wallet is a member of the Curators Committee and holds no funds: it signs meta-transactions that Decentraland's
 relayer pays for. Approvals run one at a time (one FIFO message group), so its nonces never collide.
 
+The job does not take the server's word for the limits: before writing anything it reads the flag itself, and it
+counts, from the Committee's `MetaTransactionExecuted` logs, the collections its wallet changed in the last 24 hours,
+refusing at 50. It reads the flag again before opening a collection. The validator's signature lasts 6 hours, as long
+as the server lets an approval run, so an older pass is never acted on.
+
 ## Stopping it
 
 The `builder-automatic-approval` flag stops new approvals and hands the ones under way to a curator, but it is read
@@ -69,3 +74,4 @@ The job runs from the same image. Its task has to override the entry point (`ent
 | `MATIC_RPC_URL`                                | A node of that chain                                                           |
 | `TRANSACTIONS_API_URL`                         | The relayer, with its version (`…/v1`)                                         |
 | `PEER_URL`                                     | The Catalyst to deploy to                                                      |
+| `CREATORS_URL`                                 | Sent as the Referer when reading the flags, as the server does                 |

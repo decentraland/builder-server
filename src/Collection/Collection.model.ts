@@ -103,8 +103,8 @@ const hasPendingItemCuration = () =>
 /**
  * The collection's automated review is running: its latest request is pending and its newest event that moves the
  * review (an assignment, a changes note or a comment doesn't) is a start or an error the sweep will re-send, for a
- * run started since the cutoff, as the sweep measures it. Mirrors the creators' site, which shows these collections
- * as auto-reviewing instead of waiting for a curator.
+ * run started since the cutoff, as the sweep measures it. An informational run never counts: a curator decides anyway,
+ * so the collection stays in TO_REVIEW, even where the creators' site still shows it as auto-reviewing.
  */
 const isAutoReviewing = (since: Date | undefined) =>
   since
@@ -120,7 +120,7 @@ const isAutoReviewing = (since: Date | undefined) =>
         CollectionEvent.tableName
       )} run_start WHERE run_start.collection_id = collections.id AND run_start.type = ${
         CollectionEventType.REVIEW_AUTOMATED_STARTED
-      } AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= ${since}) AND (latest_stage.type = ${
+      } AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= ${since} AND run_start.payload->>'informational' IS DISTINCT FROM 'true') AND (latest_stage.type = ${
         CollectionEventType.REVIEW_AUTOMATED_STARTED
       } OR (latest_stage.type = ${
         CollectionEventType.REVIEW_AUTOMATED_ERROR
@@ -639,9 +639,9 @@ export class Collection extends Model<CollectionAttributes> {
   }
 
   /**
-   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict, and
-   * with an on-chain item whose stored hash differs from the latest judged one, or that no run judged: only the chain
-   * tells whether that one changed.
+   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict or at
+   * an appeal, and with an on-chain item whose stored hash differs from the latest judged one, or that no run judged:
+   * only the chain tells whether that one changed. The service narrows the appeals to those of a curator's rejection.
    */
   static findPendingWithEditedItems() {
     return this.query<CollectionAttributes>(
@@ -659,7 +659,10 @@ export class Collection extends Model<CollectionAttributes> {
                 AND stage.type = ANY(${REVIEW_STAGE_EVENT_TYPES})
               ORDER BY stage.created_at DESC, stage.id DESC
               LIMIT 1
-          ) = ANY(${JUDGED_VERDICT_EVENT_TYPES})
+          ) = ANY(${[
+            ...JUDGED_VERDICT_EVENT_TYPES,
+            CollectionEventType.REVIEW_APPEAL_REQUESTED,
+          ]})
           AND EXISTS (
             SELECT 1
               FROM ${raw(Item.tableName)} items

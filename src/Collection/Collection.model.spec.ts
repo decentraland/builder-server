@@ -161,7 +161,7 @@ describe('Collection model', () => {
 
         const text = normalize(lastQuery().text)
         expect(text).toContain(
-          "collections.third_party_id is NULL AND collections.urn_suffix is NULL AND (COALESCE(collection_curations.status = $1, false) AND EXISTS (SELECT 1 FROM (SELECT latest_events.type, latest_events.payload, latest_events.created_at FROM collection_events latest_events WHERE latest_events.collection_id = collections.id AND latest_events.type NOT IN ($2, $3, $4) ORDER BY latest_events.created_at DESC, latest_events.id DESC LIMIT 1) latest_stage WHERE EXISTS (SELECT 1 FROM collection_events run_start WHERE run_start.collection_id = collections.id AND run_start.type = $5 AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= $6) AND (latest_stage.type = $7 OR (latest_stage.type = $8 AND COALESCE(latest_stage.payload->>'retryable' = 'true' OR latest_stage.payload->>'reason' = $9, false)))))"
+          "collections.third_party_id is NULL AND collections.urn_suffix is NULL AND (COALESCE(collection_curations.status = $1, false) AND EXISTS (SELECT 1 FROM (SELECT latest_events.type, latest_events.payload, latest_events.created_at FROM collection_events latest_events WHERE latest_events.collection_id = collections.id AND latest_events.type NOT IN ($2, $3, $4) ORDER BY latest_events.created_at DESC, latest_events.id DESC LIMIT 1) latest_stage WHERE EXISTS (SELECT 1 FROM collection_events run_start WHERE run_start.collection_id = collections.id AND run_start.type = $5 AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= $6 AND run_start.payload->>'informational' IS DISTINCT FROM 'true') AND (latest_stage.type = $7 OR (latest_stage.type = $8 AND COALESCE(latest_stage.payload->>'retryable' = 'true' OR latest_stage.payload->>'reason' = $9, false)))))"
         )
         expect(lastQuery().values.slice(0, 9)).toEqual([
           CurationStatusFilter.PENDING,
@@ -426,7 +426,7 @@ describe('Collection model', () => {
   })
 
   describe('when finding the collections whose edits the sweep revalidates', () => {
-    it('should take published standard collections with a pending latest curation, an automated pass as the latest review stage and an on-chain item whose stored hash differs from its latest judged one', async () => {
+    it('should take published standard collections with a pending latest curation, an automated verdict or an appeal as the latest review stage and an on-chain item whose stored hash differs from its latest judged one', async () => {
       await Collection.findPendingWithEditedItems()
 
       const text = normalize(lastQuery().text)
@@ -448,6 +448,7 @@ describe('Collection model', () => {
         [
           CollectionEventType.REVIEW_AUTOMATED_PASSED,
           CollectionEventType.REVIEW_AUTOMATED_REJECTED,
+          CollectionEventType.REVIEW_APPEAL_REQUESTED,
         ],
         CollectionEventType.REVIEW_AUTOMATED_STARTED,
       ])

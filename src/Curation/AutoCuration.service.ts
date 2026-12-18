@@ -715,14 +715,20 @@ export class AutoCurationService {
     }
     // Only a verdict that is still where the review stands is refreshed (on a pending request, a rejection is an
     // informational one): a run in flight already flags what changed under it, errors and hand-offs belong to the
-    // sweep or a curator, and a later decision or appeal to the curators.
+    // sweep or a curator, and a later decision to the curators.
     const latestStage = await CollectionEvent.findLatestByCollectionIdAndTypes(
       collection.id,
       REVIEW_STAGE_EVENT_TYPES
     )
+    // An appeal skipped the validator. After a curator's rejection a run only informs them; after the validator's own
+    // it could reject the collection again before a curator looks.
+    const isAppealToCurator =
+      latestStage?.type === CollectionEventType.REVIEW_APPEAL_REQUESTED &&
+      (await this.wasRejectedByCurator(collection.id))
     if (
       !latestStage ||
-      !JUDGED_VERDICT_EVENT_TYPES.includes(latestStage.type)
+      (!JUDGED_VERDICT_EVENT_TYPES.includes(latestStage.type) &&
+        !isAppealToCurator)
     ) {
       return undefined
     }

@@ -3243,7 +3243,7 @@ describe('AutoCurationService', () => {
         CollectionEventType.REVIEW_REJECTED,
       ],
       [
-        'the creator appealed a rejection after the pass',
+        "the creator appealed the validator's rejection",
         CollectionEventType.REVIEW_APPEAL_REQUESTED,
       ],
     ])('and %s', (_, latestStage) => {
@@ -3256,6 +3256,78 @@ describe('AutoCurationService', () => {
 
         expect(mockRecordEvent).not.toHaveBeenCalled()
         expect(mockSendValidation).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('and the creator appealed, with a curator approval as the last curator decision', () => {
+      beforeEach(() => {
+        mockFindLatestEventByTypes.mockImplementation((_, types) =>
+          Promise.resolve(
+            buildEvent(
+              types.includes(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+                ? CollectionEventType.REVIEW_APPEAL_REQUESTED
+                : CollectionEventType.REVIEW_APPROVED
+            )
+          )
+        )
+        mockFindLatestDecidedByCurator.mockResolvedValue({
+          id: 'approvedCurationId',
+          status: CurationStatus.APPROVED,
+        })
+      })
+
+      it('should leave it to the curators', async () => {
+        await service.revalidateEditedCollections()
+
+        expect(mockSendValidation).not.toHaveBeenCalled()
+      })
+    })
+
+    describe.each([
+      ["a curator's rejection", CollectionEventType.REVIEW_REJECTED, undefined],
+      [
+        "a curator's rejection from before the timeline existed",
+        undefined,
+        { id: 'rejectedCurationId', status: CurationStatus.REJECTED },
+      ],
+    ])('and the creator appealed %s', (_, decisionType, decidedCuration) => {
+      beforeEach(() => {
+        mockFindLatestEventByTypes.mockImplementation((_, types) =>
+          Promise.resolve(
+            types.includes(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+              ? buildEvent(CollectionEventType.REVIEW_APPEAL_REQUESTED)
+              : decisionType && buildEvent(decisionType)
+          )
+        )
+        mockFindLatestDecidedByCurator.mockResolvedValue(decidedCuration)
+      })
+
+      it('should validate the edited item to inform the curators', async () => {
+        await service.revalidateEditedCollections()
+
+        expect(mockRecordEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: CollectionEventType.REVIEW_AUTOMATED_STARTED,
+            payload: expect.objectContaining({
+              trigger: 'edit',
+              itemIds: [editedItem.id],
+              informational: true,
+            }),
+          })
+        )
+        expect(mockSendValidation).toHaveBeenCalledTimes(1)
+      })
+
+      describe('and nothing changed since it was judged', () => {
+        beforeEach(() => {
+          mockFindItemsByCollection.mockResolvedValue([untouchedItem])
+        })
+
+        it('should not validate it', async () => {
+          await service.revalidateEditedCollections()
+
+          expect(mockSendValidation).not.toHaveBeenCalled()
+        })
       })
     })
 

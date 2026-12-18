@@ -1,8 +1,17 @@
 name: Deploy
+run-name: Deploy ${{ inputs.service }} to ${{ inputs.deployment-environment }} (${{ inputs.tag }})
 
 on:
   workflow_dispatch:
     inputs:
+      service:
+        required: true
+        type: choice
+        options:
+          - builder-server
+          - builder-curation-signer
+        default: builder-server
+        description: Service
       deployment-environment:
         required: true
         type: choice
@@ -21,15 +30,20 @@ on:
 jobs:
   deployment:
     if: ${{ inputs.deployment-environment }}
-    name: 'Deploy to: ${{ inputs.deployment-environment }}'
+    name: 'Deploy ${{ inputs.service }} to: ${{ inputs.deployment-environment }}'
     runs-on: ubuntu-latest
     environment: ${{ inputs.deployment-environment }}
     steps:
+      - name: Reject unsupported environment
+        if: ${{ inputs.service == 'builder-curation-signer' && inputs.deployment-environment == 'stg' }}
+        run: |
+          echo "::error::builder-curation-signer is only defined for dev and prd"
+          exit 1
       - name: Trigger deployment
         id: deploy
         uses: decentraland/dcl-deploy-action@main
         with:
           dockerImage: 'quay.io/decentraland/builder-server:${{ inputs.tag }}'
-          serviceName: 'builder-server'
+          serviceName: ${{ inputs.service }}
           env: ${{ inputs.deployment-environment }}
           token: ${{ secrets.GITHUB_TOKEN }}

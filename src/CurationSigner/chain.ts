@@ -24,6 +24,9 @@ const COMMITTEE_INTERFACE = new utils.Interface([
 const COMMITTEE_EVENTS = new utils.Interface([
   'event MetaTransactionExecuted(address userAddress, address relayerAddress, bytes functionSignature)',
 ])
+const COLLECTION_EVENTS = new utils.Interface([
+  'event RescueItem(uint256 indexed _itemId, string _contentHash, string _metadata)',
+])
 const COLLECTION_INTERFACE = new utils.Interface([
   'function name() view returns (string)',
   'function symbol() view returns (string)',
@@ -119,6 +122,35 @@ export class CommitteeChain {
       }
     }
     return collections
+  }
+
+  /** When the collection's items were last rescued, if it was after `since`: the time of that block. */
+  async lastRescuedAt(
+    address: string,
+    since: number
+  ): Promise<number | undefined> {
+    const latest = await this.provider.getBlockNumber()
+    let lastBlock: number | undefined
+    for (
+      let fromBlock = await this.findBlockBefore(since, latest);
+      fromBlock <= latest;
+      fromBlock += LOG_BLOCK_RANGE
+    ) {
+      const logs = await this.provider.getLogs({
+        address,
+        topics: [COLLECTION_EVENTS.getEventTopic('RescueItem')],
+        fromBlock,
+        toBlock: Math.min(fromBlock + LOG_BLOCK_RANGE - 1, latest),
+      })
+      for (const log of logs) {
+        lastBlock = Math.max(lastBlock ?? 0, log.blockNumber)
+      }
+    }
+    if (lastBlock === undefined) {
+      return undefined
+    }
+    const { timestamp } = await this.provider.getBlock(lastBlock)
+    return timestamp * 1000
   }
 
   rescueItems(address: string, entries: RescueEntry[]): Promise<void> {
@@ -237,6 +269,8 @@ export class CommitteeChain {
       }
       block = Math.max(0, block - Math.ceil(missingMs / 1000))
     }
-    throw new Error('could not find the block the approval limit counts from')
+    throw new Error(
+      `could not find a block mined before ${new Date(since).toISOString()}`
+    )
   }
 }

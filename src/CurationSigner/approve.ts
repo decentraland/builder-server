@@ -15,15 +15,21 @@ import { AttestationPayload, verifyPlan } from './verdict'
 const POLL_MS = 10 * 1000
 const INDEXER_TIMEOUT_MS = 10 * 60 * 1000
 const CATALYST_TIMEOUT_MS = 5 * 60 * 1000
-// The Catalyst accepts a deployment its signer could make 5 minutes before it, by the blocks subgraph's clock: until
-// the hashes are that old, the creator can still put other content live. The rest covers the subgraph's lag.
-export const CREATOR_DEPLOY_GRACE_MS = 7 * 60 * 1000
+// The Catalyst accepts a deployment its signer could have made 5 minutes before the deployment's timestamp, and the
+// creator could deploy until the hashes were written: any deployment of theirs is timestamped before this much after
+// the rescue. The rest covers the Catalyst's rounding to seconds.
+export const CREATOR_DEPLOY_WINDOW_MS = (5 * 60 + 15) * 1000
+const RESCUE_LOOKBACK_MS = 30 * 60 * 1000
 
 export type ApprovalDeps = {
   builder: Pick<BuilderClient, 'getPlan' | 'sendResult'>
   chain: Pick<
     CommitteeChain,
-    'readCollection' | 'rescueItems' | 'approve' | 'collectionsManagedSince'
+    | 'readCollection'
+    | 'rescueItems'
+    | 'approve'
+    | 'collectionsManagedSince'
+    | 'lastRescuedAt'
   >
   catalyst: Pick<CatalystDeployer, 'findItemsToDeploy' | 'deploy' | 'hasProps'>
   verdictSecret: string
@@ -127,26 +133,27 @@ export async function approveCollection(
       items.every((item) => item.indexedContentHash === item.contentHash),
     'the new content hashes'
   )
-  const hashesSeenAt = Date.now()
 
-  const toDeploy = await withTimeout(catalyst.findItemsToDeploy(plan.items))
+  // Timestamped after anything the creator could still deploy, so the Catalyst keeps ours as the item's content.
+  let notBefore = 0
+  if (!onChain.isApproved) {
+    const rescuedAt = await chain.lastRescuedAt(
+      address,
+      Date.now() - RESCUE_LOOKBACK_MS
+    )
+    notBefore =
+      rescuedAt === undefined ? 0 : rescuedAt + CREATOR_DEPLOY_WINDOW_MS
+  }
+  const timestamp = Math.max(Date.now(), notBefore)
+  const toDeploy = await withTimeout(
+    catalyst.findItemsToDeploy(plan.items, notBefore)
+  )
   for (const item of toDeploy) {
     log(`Deploying item ${item.itemId}`)
-    await withTimeout(catalyst.deploy(item))
+    await withTimeout(catalyst.deploy(item, timestamp))
   }
 
   if (!onChain.isApproved) {
-    const wait = hashesSeenAt + CREATOR_DEPLOY_GRACE_MS - Date.now()
-    if (wait > 0) {
-      log('Waiting until only the Committee can deploy its items')
-      await sleep(wait)
-    }
-    for (const item of await withTimeout(
-      catalyst.findItemsToDeploy(plan.items)
-    )) {
-      log(`Deploying item ${item.itemId} again: other content is live`)
-      await withTimeout(catalyst.deploy(item))
-    }
     // The last look before anyone can mint. The plan goes last, so that a curator's rejection still counts.
     await checkEnabled()
     const latest = await chain.readCollection(address)

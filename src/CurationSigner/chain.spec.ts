@@ -186,6 +186,49 @@ describe('the Committee chain', () => {
     })
   })
 
+  describe('when finding when the items were last rescued', () => {
+    const latest = 100000
+    const now = Date.now()
+
+    beforeEach(() => {
+      jest.spyOn(provider, 'getBlockNumber').mockResolvedValue(latest)
+      // a block every 2 s
+      jest.spyOn(provider, 'getBlock').mockImplementation(
+        async (block: any) =>
+          ({
+            timestamp: Math.floor((now - (latest - block) * 2000) / 1000),
+          } as any)
+      )
+    })
+
+    it("should give the time of the latest rescue's block on the collection", async () => {
+      const getLogs = jest
+        .spyOn(provider, 'getLogs')
+        .mockResolvedValue([
+          { blockNumber: latest - 30 },
+          { blockNumber: latest - 90 },
+        ] as any)
+      const rescuedAt = await chain.lastRescuedAt(
+        COLLECTION,
+        now - 30 * 60 * 1000
+      )
+      expect(rescuedAt).toBe(Math.floor((now - 60 * 1000) / 1000) * 1000)
+      const filter = getLogs.mock.calls[0][0] as any
+      expect(filter.address).toBe(COLLECTION)
+      expect(filter.topics).toEqual([
+        ethers.utils.id('RescueItem(uint256,string,string)'),
+      ])
+      expect(filter.fromBlock).toBeLessThanOrEqual(latest - 900)
+    })
+
+    it('should give nothing when the items were not rescued in that time', async () => {
+      jest.spyOn(provider, 'getLogs').mockResolvedValue([])
+      await expect(
+        chain.lastRescuedAt(COLLECTION, now - 30 * 60 * 1000)
+      ).resolves.toBeUndefined()
+    })
+  })
+
   it('should send nothing when the simulation fails', async () => {
     simulate.mockImplementation(() => {
       throw new Error('CALLER_IS_NOT_A_MEMBER')

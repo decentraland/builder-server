@@ -20,9 +20,10 @@ export class CatalystDeployer {
     private builderFilesUrl: string
   ) {}
 
-  /** The items whose deployed entity is missing or is not the approved one. */
+  /** The items whose deployed entity is missing, is not the approved one, or is older than `notBefore`. */
   async findItemsToDeploy(
-    items: ApprovalPlanItem[]
+    items: ApprovalPlanItem[],
+    notBefore = 0
   ): Promise<ApprovalPlanItem[]> {
     const entities = await this.content.fetchEntitiesByPointers(
       items.map((item) => item.metadata.id)
@@ -36,7 +37,11 @@ export class CatalystDeployer {
     const toDeploy: ApprovalPlanItem[] = []
     for (const item of items) {
       const entity = entityByUrn.get(item.metadata.id.toLowerCase())
-      if (!entity || (await hashDeployed(entity)) !== item.contentHash) {
+      if (
+        !entity ||
+        entity.timestamp < notBefore ||
+        (await hashDeployed(entity)) !== item.contentHash
+      ) {
         toDeploy.push(item)
       }
     }
@@ -62,11 +67,11 @@ export class CatalystDeployer {
     return false
   }
 
-  async deploy(item: ApprovalPlanItem): Promise<void> {
+  async deploy(item: ApprovalPlanItem, timestamp: number): Promise<void> {
     const { entity, entityFile } = await buildEntityAndFile({
       type: item.type === 'emote' ? EntityType.EMOTE : EntityType.WEARABLE,
       pointers: [item.metadata.id],
-      timestamp: Date.now(),
+      timestamp,
       content: Object.entries(item.contents).map(([file, hash]) => ({
         file,
         hash,

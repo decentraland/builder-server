@@ -4,7 +4,7 @@ import {
   ApprovalPlan,
   ApprovalPlanItem,
 } from '../Curation/AutoApproval.types'
-import { approveCollection, CREATOR_DEPLOY_GRACE_MS } from './approve'
+import { approveCollection, CREATOR_DEPLOY_WINDOW_MS } from './approve'
 import { hasPropArmature } from './catalyst'
 import { OnChainCollection } from './chain'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
@@ -81,7 +81,9 @@ describe('the approval job', () => {
 
   let plan: ApprovalPlan
   let onChain: OnChainCollection
-  let deployed: Set<string>
+  /** The live entity's timestamp, by item. */
+  let deployed: Map<string, number>
+  let rescuedAt: number | undefined
   let steps: string[]
   let deps: jest.Mocked<JobDeps['builder']> & any
   let jobDeps: JobDeps & {
@@ -120,7 +122,8 @@ describe('the approval job', () => {
         ['1', ''],
       ]),
     }
-    deployed = new Set()
+    deployed = new Map()
+    rescuedAt = undefined
     steps = []
     const queued = [{ receiptHandle: 'receipt', message }]
     jobDeps = {
@@ -149,6 +152,7 @@ describe('the approval job', () => {
         })),
         rescueItems: jest.fn(async (_: string, entries: any[]) => {
           steps.push('rescue')
+          rescuedAt = Date.now()
           for (const { tokenId, contentHash } of entries) {
             onChain.contentHashes.set(tokenId, contentHash)
           }
@@ -158,14 +162,18 @@ describe('the approval job', () => {
           onChain.isApproved = true
         }),
         collectionsManagedSince: jest.fn(async () => new Set<string>()),
+        lastRescuedAt: jest.fn(async () => rescuedAt),
       },
       catalyst: {
-        findItemsToDeploy: jest.fn(async (items: ApprovalPlanItem[]) =>
-          items.filter((item) => !deployed.has(item.itemId))
+        findItemsToDeploy: jest.fn(
+          async (items: ApprovalPlanItem[], notBefore = 0) =>
+            items.filter(
+              (item) => !((deployed.get(item.itemId) ?? -1) >= notBefore)
+            )
         ),
-        deploy: jest.fn(async (item: ApprovalPlanItem) => {
+        deploy: jest.fn(async (item: ApprovalPlanItem, timestamp: number) => {
           steps.push(`deploy ${item.itemId}`)
-          deployed.add(item.itemId)
+          deployed.set(item.itemId, timestamp)
         }),
         hasProps: jest.fn(async () => false),
       },
@@ -242,46 +250,47 @@ describe('the approval job', () => {
       })
     })
 
-    it('should wait out the Catalyst grace and deploy again what the creator put live meanwhile, before opening it', async () => {
-      jobDeps.sleep.mockImplementation(async (ms: number) => {
-        if (ms >= 60 * 1000) {
-          steps.push('wait')
-          // the creator's own entity for item-1, still accepted by the Catalyst's 5-minute grace
-          deployed.delete('item-1')
-        }
-      })
-
+    it('should timestamp its deployments after anything the creator can still deploy, without waiting', async () => {
       await approveCollection(message, deps)
 
-      expect(steps).toEqual([
-        'rescue',
-        'deploy item-0',
-        'deploy item-1',
-        'wait',
-        'deploy item-1',
-        'approve',
+      const timestamps = jobDeps.catalyst.deploy.mock.calls.map(
+        ([, timestamp]: [unknown, number]) => timestamp
+      )
+      expect(timestamps).toEqual([
+        rescuedAt! + CREATOR_DEPLOY_WINDOW_MS,
+        rescuedAt! + CREATOR_DEPLOY_WINDOW_MS,
       ])
-      const waited = jobDeps.sleep.mock.calls
-        .map(([ms]: [number]) => ms)
-        .find((ms: number) => ms >= 60 * 1000)
-      expect(waited).toBeGreaterThan(CREATOR_DEPLOY_GRACE_MS - 5000)
-      expect(waited).toBeLessThanOrEqual(CREATOR_DEPLOY_GRACE_MS)
-    })
-
-    it('should not wait for a collection that is already approved: its creator cannot deploy', async () => {
-      onChain.isApproved = true
-      plan.wasApproved = true
-      await approveCollection(message, deps)
-      expect(steps).not.toContain('wait')
       expect(
         jobDeps.sleep.mock.calls.some(([ms]: [number]) => ms >= 60 * 1000)
       ).toBe(false)
     })
 
+    it('should deploy again an item whose entity the creator could still outrank', async () => {
+      onChain.contentHashes.set('0', plan.items[0].contentHash)
+      onChain.contentHashes.set('1', plan.items[1].contentHash)
+      rescuedAt = Date.now() - 60 * 1000
+      deployed.set('item-0', rescuedAt + CREATOR_DEPLOY_WINDOW_MS)
+      deployed.set('item-1', Date.now())
+      await approveCollection(message, deps)
+      expect(steps).toEqual(['deploy item-1', 'approve'])
+    })
+
+    it('should deploy with the current time once the creator can no longer deploy', async () => {
+      onChain.isApproved = true
+      plan.wasApproved = true
+      const before = Date.now()
+      await approveCollection(message, deps)
+      expect(jobDeps.chain.lastRescuedAt).not.toHaveBeenCalled()
+      for (const [, timestamp] of jobDeps.catalyst.deploy.mock.calls) {
+        expect(timestamp).toBeGreaterThanOrEqual(before)
+        expect(timestamp).toBeLessThanOrEqual(Date.now())
+      }
+    })
+
     it('should do nothing twice when it resumes', async () => {
       onChain.contentHashes.set('0', plan.items[0].contentHash)
       onChain.contentHashes.set('1', plan.items[1].contentHash)
-      deployed.add('item-0')
+      deployed.set('item-0', 0)
       await approveCollection(message, deps)
       expect(steps).toEqual(['deploy item-1', 'approve'])
     })

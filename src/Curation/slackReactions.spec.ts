@@ -107,6 +107,20 @@ describe('when picking the reactions of a review thread', () => {
     })
   })
 
+  describe('and the automated review found problems but a curator decides', () => {
+    it('should still ask for a review next to the red circle', () => {
+      expect(
+        pickCurationReactions({
+          curation: pending,
+          ...running,
+          verdict: verdict(CollectionEventType.REVIEW_AUTOMATED_REJECTED, {
+            informational: true,
+          }),
+        })
+      ).toEqual(['review-pls', 'red_circle'])
+    })
+  })
+
   describe('and the automated review is running', () => {
     it('should pick the hourglass', () => {
       expect(pickCurationReactions({ curation: pending, ...running })).toEqual([

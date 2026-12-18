@@ -57,6 +57,9 @@ export type ValidationResultItem = {
   error?: string
 }
 
+/** The verdict as the validator signed it, for the holder of its secret: this server only stores it. */
+export type VerdictAttestation = { payload: string; signature: string }
+
 export type ValidationResult = {
   validationId: string
   collectionId: string
@@ -67,6 +70,7 @@ export type ValidationResult = {
   reason?: string
   // Only with verdict "error": whether sending the collection again may decide it.
   retryable?: boolean
+  attestation?: VerdictAttestation
 }
 
 export const UNSUPPORTED_VALIDATION_REASON = 'unsupported'
@@ -102,6 +106,16 @@ export const validationResultSchema = Object.freeze({
     reason: shortText,
     retryable: { type: 'boolean' },
     rulesVersion: token,
+    attestation: {
+      type: 'object',
+      properties: {
+        // Sized for a pair of ids and hashes per item.
+        payload: { type: 'string', maxLength: 50000 },
+        signature: shortText,
+      },
+      required: ['payload', 'signature'],
+      additionalProperties: false,
+    },
     items: {
       type: 'array',
       maxItems: MAX_VALIDATION_ITEMS,

@@ -10,6 +10,7 @@ import {
 } from '../Curation/CollectionEvent/CollectionEvent.model'
 import {
   CollectionEventType,
+  JUDGED_VERDICT_EVENT_TYPES,
   REVIEW_STAGE_EVENT_TYPES,
 } from '../Curation/CollectionEvent/CollectionEvent.types'
 import { database } from '../database/database'
@@ -638,8 +639,9 @@ export class Collection extends Model<CollectionAttributes> {
   }
 
   /**
-   * Published standard collections whose latest curation is pending, whose review stands at an automated pass, and
-   * with an on-chain item saved since a run judged it: its stored hash differs from the latest judged one.
+   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict, and
+   * with an on-chain item whose stored hash differs from the latest judged one, or that no run judged: only the chain
+   * tells whether that one changed.
    */
   static findPendingWithEditedItems() {
     return this.query<CollectionAttributes>(
@@ -657,13 +659,14 @@ export class Collection extends Model<CollectionAttributes> {
                 AND stage.type = ANY(${REVIEW_STAGE_EVENT_TYPES})
               ORDER BY stage.created_at DESC, stage.id DESC
               LIMIT 1
-          ) = ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
+          ) = ANY(${JUDGED_VERDICT_EVENT_TYPES})
           AND EXISTS (
             SELECT 1
               FROM ${raw(Item.tableName)} items
               WHERE items.collection_id = collections.id
                 AND items.blockchain_item_id IS NOT NULL
-                AND items.local_content_hash <> (
+                AND items.local_content_hash IS NOT NULL
+                AND items.local_content_hash IS DISTINCT FROM (
                   SELECT started.payload->'contentHashes'->>items.id::text
                     FROM ${raw(CollectionEvent.tableName)} started
                     WHERE started.collection_id = collections.id

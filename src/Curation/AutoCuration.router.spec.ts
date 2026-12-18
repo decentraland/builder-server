@@ -443,6 +443,39 @@ describe('AutoCuration router', () => {
           })
       })
 
+      describe('and the result carries an attestation', () => {
+        let attestation: Record<string, string>
+
+        beforeEach(() => {
+          attestation = {
+            payload: '{"version":1,"validationId":"latestValidation"}',
+            signature: 'sha256=example',
+          }
+        })
+
+        it('should store it as it came', () => {
+          return postSigned(url, { ...result, attestation })
+            .expect(204)
+            .then(() => {
+              expect(mockRecordEventOnce).toHaveBeenCalledWith(
+                expect.objectContaining({ payload: { ...result, attestation } })
+              )
+            })
+        })
+
+        it.each([
+          ['is over the size limit', { payload: 'a'.repeat(50001) }],
+          ['has no signature', { signature: undefined }],
+        ])('should respond with a 400 when it %s', (_, change) => {
+          return postSigned(url, {
+            ...result,
+            attestation: { ...attestation, ...change },
+          })
+            .expect(400)
+            .then(() => expect(mockRecordEventOnce).not.toHaveBeenCalled())
+        })
+      })
+
       describe('and the result carries every field the validator job sends', () => {
         beforeEach(() => {
           result = {

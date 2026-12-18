@@ -1,6 +1,7 @@
 import { Model, raw, SQL } from 'decentraland-server'
 import { Item } from '../../Item'
-import { CurationType } from '../Curation.types'
+import { VALIDATOR_REVIEWER } from '../AutoCuration.types'
+import { CurationStatus, CurationType } from '../Curation.types'
 import { CollectionCurationAttributes } from './CollectionCuration.types'
 
 export class CollectionCuration extends Model<CollectionCurationAttributes> {
@@ -14,6 +15,24 @@ export class CollectionCuration extends Model<CollectionCurationAttributes> {
       SELECT *
         FROM ${raw(this.tableName)}
         WHERE collection_id = ${collectionId}
+        ORDER BY created_at DESC
+        LIMIT 1`)
+    return curations[0]
+  }
+
+  /** The latest request a curator approved or rejected. Rows older than `reviewed_by` were all decided by curators. */
+  static async findLatestDecidedByCurator(
+    collectionId: string
+  ): Promise<CollectionCurationAttributes | undefined> {
+    const curations = await this.query<CollectionCurationAttributes>(SQL`
+      SELECT *
+        FROM ${raw(this.tableName)}
+        WHERE collection_id = ${collectionId}
+          AND status = ANY(${[
+            CurationStatus.APPROVED,
+            CurationStatus.REJECTED,
+          ]})
+          AND reviewed_by IS DISTINCT FROM ${VALIDATOR_REVIEWER}
         ORDER BY created_at DESC
         LIMIT 1`)
     return curations[0]

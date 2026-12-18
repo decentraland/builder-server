@@ -104,8 +104,9 @@ const hasPendingItemCuration = () =>
 /**
  * The collection's automated review is running: its latest request is pending and its newest event that moves the
  * review (an assignment, a changes note or a comment doesn't) is a start or an error the sweep will re-send, for a
- * run started since the cutoff, as the sweep measures it. Mirrors the creators' site, which shows these collections
- * as auto-reviewing instead of waiting for a curator. The automatic approval that follows a pass counts too. An informational run never counts: a curator decides anyway.
+ * run started since the cutoff, as the sweep measures it. The automatic approval that follows a pass counts too. An
+ * informational run never counts: a curator decides anyway, so the collection stays in TO_REVIEW, even where the
+ * creators' site still shows it as auto-reviewing.
  */
 const isAutoReviewing = (since: Date | undefined) =>
   since

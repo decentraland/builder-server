@@ -5,6 +5,7 @@ import {
   ApprovalPlanItem,
 } from '../Curation/AutoApproval.types'
 import { approveCollection } from './approve'
+import { hasPropArmature } from './catalyst'
 import { OnChainCollection } from './chain'
 import { ApprovalGoneError, ApprovalRefusedError } from './errors'
 import { getOnChainMetadata } from './itemMetadata'
@@ -45,7 +46,6 @@ async function buildItem(
     indexedContentHash: '',
     metadata,
     contents,
-    hasProps: false,
   }
 }
 
@@ -158,6 +158,7 @@ describe('the approval job', () => {
           steps.push(`deploy ${item.itemId}`)
           deployed.add(item.itemId)
         }),
+        hasProps: jest.fn(async () => false),
       },
     } as any
     deps = jobDeps
@@ -463,21 +464,48 @@ describe('the approval job', () => {
     })
   })
 
+  describe('when reading whether a model has props', () => {
+    const glb = (json: object) => {
+      const body = Buffer.from(JSON.stringify(json))
+      const header = Buffer.alloc(20)
+      header.write('glTF', 0)
+      header.writeUInt32LE(2, 4)
+      header.writeUInt32LE(20 + body.length, 8)
+      header.writeUInt32LE(body.length, 12)
+      header.write('JSON', 16)
+      return new Uint8Array(Buffer.concat([header, body]))
+    }
+
+    it('should find the prop armature in a binary or a text model', () => {
+      const withProp = {
+        nodes: [{ name: 'Armature' }, { name: 'Armature_Prop' }],
+      }
+      expect(hasPropArmature(glb(withProp))).toBe(true)
+      expect(hasPropArmature(Buffer.from(JSON.stringify(withProp)))).toBe(true)
+      expect(hasPropArmature(glb({ nodes: [{ name: 'Armature' }] }))).toBe(
+        false
+      )
+      expect(hasPropArmature(glb({}))).toBe(false)
+    })
+  })
+
   describe("when writing an emote's on-chain metadata", () => {
     const build = (data: any, contents: any = {}, hasProps = false) =>
-      getOnChainMetadata({
-        contents,
-        hasProps,
-        metadata: {
-          name: 'Wave',
-          description: '',
-          emoteDataADR74: {
-            category: 'greetings',
-            representations: [{ bodyShapes: [MALE] }],
-            ...data,
+      getOnChainMetadata(
+        {
+          contents,
+          metadata: {
+            name: 'Wave',
+            description: '',
+            emoteDataADR74: {
+              category: 'greetings',
+              representations: [{ bodyShapes: [MALE] }],
+              ...data,
+            },
           },
-        },
-      } as any)
+        } as any,
+        hasProps
+      )
 
     it.each([
       [{ loop: false }, {}, false, ':0'],

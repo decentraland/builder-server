@@ -2847,8 +2847,6 @@ components:
                 type: object
                 additionalProperties:
                   type: string
-              hasProps:
-                type: boolean
 
     CollectionEventType:
       type: string

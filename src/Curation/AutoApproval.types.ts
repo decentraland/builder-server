@@ -23,8 +23,6 @@ export type ApprovalPlanItem = {
   indexedContentHash: string
   metadata: EntityMetadata
   contents: Record<string, string>
-  /** Only the Builder knows whether an emote has props, and the on-chain metadata says it. */
-  hasProps: boolean
 }
 
 export type ApprovalPlan = {

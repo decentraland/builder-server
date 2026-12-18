@@ -1,5 +1,5 @@
 import { Authenticator } from '@dcl/crypto'
-import { Entity, EntityType } from '@dcl/schemas'
+import { EmoteDataADR74, Entity, EntityType } from '@dcl/schemas'
 import { IFetchComponent } from '@well-known-components/interfaces'
 import {
   ContentClient,
@@ -40,6 +40,25 @@ export class CatalystDeployer {
       }
     }
     return toDeploy
+  }
+
+  /** Whether an emote's models have a prop armature, read from its validated files: the on-chain metadata says it. */
+  async hasProps(item: ApprovalPlanItem): Promise<boolean> {
+    if (item.type !== 'emote') {
+      return false
+    }
+    const data = (item.metadata as { emoteDataADR74: EmoteDataADR74 })
+      .emoteDataADR74
+    for (const { mainFile } of data.representations) {
+      const hash = item.contents[mainFile]
+      const file =
+        hash &&
+        (await downloadContent(this.fetcher, this.builderFilesUrl, hash))
+      if (file && hasPropArmature(file)) {
+        return true
+      }
+    }
+    return false
   }
 
   async deploy(item: ApprovalPlanItem): Promise<void> {
@@ -83,6 +102,19 @@ export class CatalystDeployer {
     }
     return files
   }
+}
+
+const PROP_ARMATURE_NAME = 'Armature_Prop'
+
+/** Reads the node names of a binary or text glTF. */
+export function hasPropArmature(file: Uint8Array): boolean {
+  const bytes = Buffer.from(file)
+  const isBinary = bytes.toString('utf8', 0, 4) === 'glTF'
+  const json = isBinary
+    ? bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12))
+    : bytes.toString('utf8')
+  const { nodes = [] } = JSON.parse(json) as { nodes?: { name?: string }[] }
+  return nodes.some(({ name }) => name === PROP_ARMATURE_NAME)
 }
 
 function hashDeployed(entity: Entity): Promise<string> {

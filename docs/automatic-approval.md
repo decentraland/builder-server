@@ -39,6 +39,13 @@ Only a decision stops an approval: assigning a curator doesn't, as it doesn't st
 The wallet is a member of the Curators Committee and holds no funds: it signs meta-transactions that Decentraland's
 relayer pays for. Approvals run one at a time (one FIFO message group), so its nonces never collide.
 
+## Stopping it
+
+The `builder-automatic-approval` flag stops new approvals and hands the ones under way to a curator, but it is read
+through a 60-second cache, an `FF_AUTOMATIC_APPROVAL` variable overrides it, and while the flag service is down the
+last value read stays. To stop the wallet for sure, disable its KMS key or remove its address from the Curators
+Committee: either makes every transaction and Catalyst deployment of the job fail.
+
 ## Configuration
 
 The server needs all of these, the review flow's flags, and the `builder-automatic-approval` flag, which

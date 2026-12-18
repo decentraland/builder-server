@@ -16,7 +16,6 @@ import { collectionAPI } from '../ethereum/api/collection'
 import { CollectionFragment, ItemFragment } from '../ethereum/api/fragments'
 import { isFeatureFlagEnabled } from '../utils/features'
 import { isTPCollection } from '../utils/urn'
-import { getStartOfTodayUTC } from '../utils/dates'
 import {
   CollectionCuration,
   CollectionCurationAttributes,
@@ -60,6 +59,8 @@ import { curationNotifications } from './notifications'
 // Resolved by isFeatureFlagEnabled as `builder-automatic-approval`. Off, it also stops the approvals under way.
 export const AUTOMATIC_APPROVAL_FEATURE_FLAG = 'automatic-approval'
 export const MAX_DAILY_APPROVALS = 50
+// A rolling window: a calendar day would allow twice the limit around midnight.
+const APPROVAL_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000
 // Approvals run one at a time, so the last of a full day's queue waits for hours.
 export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000
 // A job that died leaves its request in the queue, and nothing else would start another.
@@ -420,13 +421,13 @@ export class AutoApprovalService {
     }
     // The daily count is everyone's, so it is taken under a lock of its own, held only for this.
     return withCollectionLock('approval-limit', async () => {
-      const today = await CollectionEvent.countByTypeSince(
+      const recent = await CollectionEvent.countByTypeSince(
         CollectionEventType.REVIEW_APPROVAL_REQUESTED,
-        getStartOfTodayUTC()
+        new Date(Date.now() - APPROVAL_LIMIT_WINDOW_MS)
       )
-      if (today >= MAX_DAILY_APPROVALS) {
+      if (recent >= MAX_DAILY_APPROVALS) {
         return refuse(
-          `the limit of ${MAX_DAILY_APPROVALS} automatic approvals a day was reached`
+          `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`
         )
       }
       const event = await CollectionEvent.record({
@@ -755,6 +756,5 @@ function buildPlanItem(
     indexedContentHash: indexed.contentHash,
     metadata: buildEntityMetadata(cleanItem, collection),
     contents: getHashedContents(cleanItem),
-    hasProps: ((item.metrics as { props?: number })?.props ?? 0) > 0,
   }
 }

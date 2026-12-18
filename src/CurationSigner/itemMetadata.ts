@@ -6,7 +6,10 @@ import { ApprovalPlanItem } from '../Curation/AutoApproval.types'
  * `version:type:name:description:category:bodyShapes`, and for emotes `:loop[:props][:outcomes]`. It is built from the
  * validated entity, not taken from the Builder.
  */
-export function getOnChainMetadata(item: ApprovalPlanItem): string {
+export function getOnChainMetadata(
+  item: ApprovalPlanItem,
+  hasProps: boolean
+): string {
   const metadata = (item.metadata as unknown) as Wearable | Emote
   const emoteData =
     'emoteDataADR74' in metadata ? metadata.emoteDataADR74 : undefined
@@ -32,7 +35,7 @@ export function getOnChainMetadata(item: ApprovalPlanItem): string {
   const hasSound = Object.keys(item.contents).some((path) =>
     path.includes('.mp3')
   )
-  const props = `${hasSound ? 's' : ''}${item.hasProps ? 'g' : ''}`
+  const props = `${hasSound ? 's' : ''}${hasProps ? 'g' : ''}`
   const outcomes = getOutcomeType(emoteData)
   return [base, emoteData.loop ? 1 : 0, props, outcomes]
     .filter((part) => part !== '')

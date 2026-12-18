@@ -17,7 +17,7 @@ const CATALYST_TIMEOUT_MS = 5 * 60 * 1000
 export type ApprovalDeps = {
   builder: Pick<BuilderClient, 'getPlan' | 'sendResult'>
   chain: Pick<CommitteeChain, 'readCollection' | 'rescueItems' | 'approve'>
-  catalyst: Pick<CatalystDeployer, 'findItemsToDeploy' | 'deploy'>
+  catalyst: Pick<CatalystDeployer, 'findItemsToDeploy' | 'deploy' | 'hasProps'>
   verdictSecret: string
   /** Where the tokens' metadata is served, which the creator writes when publishing. */
   collectionBaseURI: string
@@ -68,6 +68,17 @@ export async function approveCollection(
 
   let plan = await getVerifiedPlan()
   const address = plan.contractAddress
+  const props = new Map<string, boolean>()
+  const toRescueEntries = async (items: ApprovalPlanItem[]) => {
+    const entries: RescueEntry[] = []
+    for (const item of items) {
+      if (!props.has(item.contentHash)) {
+        props.set(item.contentHash, await catalyst.hasProps(item))
+      }
+      entries.push(toRescueEntry(item, props.get(item.contentHash)!))
+    }
+    return entries
+  }
   const onChain = await chain.readCollection(address)
   checkCoverage(plan, onChain)
   if (plan.wasApproved && !onChain.isApproved) {
@@ -82,7 +93,7 @@ export async function approveCollection(
   )
   if (toRescue.length > 0) {
     log(`Writing the content hash of ${toRescue.length} item(s)`)
-    await chain.rescueItems(address, toRescue.map(toRescueEntry))
+    await chain.rescueItems(address, await toRescueEntries(toRescue))
   }
   plan = await waitForPlan(
     ({ items }) =>
@@ -110,7 +121,7 @@ export async function approveCollection(
     }
     if (!latest.isApproved) {
       log('Approving the collection')
-      await chain.approve(address, plan.items.map(toRescueEntry))
+      await chain.approve(address, await toRescueEntries(plan.items))
     }
   }
   await confirm(message, deps)
@@ -130,11 +141,11 @@ function withTimeout<T>(task: Promise<T>): Promise<T> {
   ]).finally(() => clearTimeout(timer))
 }
 
-function toRescueEntry(item: ApprovalPlanItem): RescueEntry {
+function toRescueEntry(item: ApprovalPlanItem, hasProps: boolean): RescueEntry {
   return {
     tokenId: item.tokenId,
     contentHash: item.contentHash,
-    metadata: getOnChainMetadata(item),
+    metadata: getOnChainMetadata(item, hasProps),
   }
 }
 

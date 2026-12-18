@@ -153,16 +153,18 @@ export class CommitteeChain {
     return timestamp * 1000
   }
 
-  rescueItems(address: string, entries: RescueEntry[]): Promise<void> {
-    return this.manageCollection(address, [encodeRescue(entries)])
+  /** Returns the time of the block that wrote them. */
+  async rescueItems(address: string, entries: RescueEntry[]): Promise<number> {
+    const block = await this.manageCollection(address, [encodeRescue(entries)])
+    return (await this.provider.getBlock(block)).timestamp * 1000
   }
 
   /**
    * Opens the collection and, in the same transaction, writes all its items again: until then its creator can change
    * their texts through the contract.
    */
-  approve(address: string, entries: RescueEntry[]): Promise<void> {
-    return this.manageCollection(address, [
+  async approve(address: string, entries: RescueEntry[]): Promise<void> {
+    await this.manageCollection(address, [
       encodeRescue(entries),
       COLLECTION_INTERFACE.encodeFunctionData('setApproved', [true]),
     ])
@@ -171,7 +173,7 @@ export class CommitteeChain {
   private async manageCollection(
     address: string,
     calls: string[]
-  ): Promise<void> {
+  ): Promise<number> {
     const committee = getContract(ContractName.Committee, this.chainId)
     const from = await this.signer.getAddress()
     const contract = new Contract(
@@ -224,6 +226,7 @@ export class CommitteeChain {
     if (receipt.status !== 1) {
       throw new Error(`the transaction ${txHash} reverted`)
     }
+    return receipt.blockNumber
   }
 
   private async relay(

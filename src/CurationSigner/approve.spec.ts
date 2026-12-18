@@ -156,6 +156,7 @@ describe('the approval job', () => {
           for (const { tokenId, contentHash } of entries) {
             onChain.contentHashes.set(tokenId, contentHash)
           }
+          return rescuedAt
         }),
         approve: jest.fn(async () => {
           steps.push('approve')
@@ -263,6 +264,15 @@ describe('the approval job', () => {
       expect(
         jobDeps.sleep.mock.calls.some(([ms]: [number]) => ms >= 60 * 1000)
       ).toBe(false)
+    })
+
+    it("should take the rescue's time from its own transaction when the node does not list it yet", async () => {
+      jobDeps.chain.lastRescuedAt.mockResolvedValue(undefined)
+      await approveCollection(message, deps)
+      expect(jobDeps.chain.lastRescuedAt).not.toHaveBeenCalled()
+      for (const [, timestamp] of jobDeps.catalyst.deploy.mock.calls) {
+        expect(timestamp).toBe(rescuedAt! + CREATOR_DEPLOY_WINDOW_MS)
+      }
     })
 
     it('should deploy again an item whose entity the creator could still outrank', async () => {

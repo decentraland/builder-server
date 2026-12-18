@@ -112,7 +112,6 @@ export class CatalystDeployer {
 
 const PROP_ARMATURE_NAME = 'Armature_Prop'
 
-/** Reads the node names of a binary or text glTF. */
 function readsAsPropArmature(
   item: ApprovalPlanItem,
   file: Uint8Array
@@ -129,6 +128,7 @@ function readsAsPropArmature(
   }
 }
 
+/** Reads the node names of a binary or text glTF. */
 export function hasPropArmature(file: Uint8Array): boolean {
   const bytes = Buffer.from(file)
   const isBinary = bytes.toString('utf8', 0, 4) === 'glTF'

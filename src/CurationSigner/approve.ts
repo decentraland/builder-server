@@ -124,9 +124,13 @@ export async function approveCollection(
   const toRescue = plan.items.filter(
     (item) => onChain.contentHashes.get(item.tokenId) !== item.contentHash
   )
+  let rescuedAt: number | undefined
   if (toRescue.length > 0) {
     log(`Writing the content hash of ${toRescue.length} item(s)`)
-    await chain.rescueItems(address, await toRescueEntries(toRescue))
+    rescuedAt = await chain.rescueItems(
+      address,
+      await toRescueEntries(toRescue)
+    )
   }
   plan = await waitForPlan(
     ({ items }) =>
@@ -137,10 +141,13 @@ export async function approveCollection(
   // Timestamped after anything the creator could still deploy, so the Catalyst keeps ours as the item's content.
   let notBefore = 0
   if (!onChain.isApproved) {
-    const rescuedAt = await chain.lastRescuedAt(
-      address,
-      Date.now() - RESCUE_LOOKBACK_MS
-    )
+    // The receipt's block when this run wrote them: a lagging node may not list that log yet.
+    if (rescuedAt === undefined) {
+      rescuedAt = await chain.lastRescuedAt(
+        address,
+        Date.now() - RESCUE_LOOKBACK_MS
+      )
+    }
     notBefore =
       rescuedAt === undefined ? 0 : rescuedAt + CREATOR_DEPLOY_WINDOW_MS
   }

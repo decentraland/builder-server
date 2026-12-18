@@ -188,9 +188,10 @@ describe('the Committee chain', () => {
 
   describe('when finding when the items were last rescued', () => {
     const latest = 100000
-    const now = Date.now()
+    let now: number
 
     beforeEach(() => {
+      now = Date.now()
       jest.spyOn(provider, 'getBlockNumber').mockResolvedValue(latest)
       // a block every 2 s
       jest.spyOn(provider, 'getBlock').mockImplementation(
@@ -219,6 +220,29 @@ describe('the Committee chain', () => {
         ethers.utils.id('RescueItem(uint256,string,string)'),
       ])
       expect(filter.fromBlock).toBeLessThanOrEqual(latest - 900)
+    })
+
+    it('should look through every log range for the latest rescue', async () => {
+      const getLogs = jest
+        .spyOn(provider, 'getLogs')
+        .mockImplementation(async ({ toBlock }: any) =>
+          toBlock === latest ? [] : ([{ blockNumber: latest - 2500 }] as any)
+        )
+      const rescuedAt = await chain.lastRescuedAt(
+        COLLECTION,
+        now - 2 * 3600 * 1000
+      )
+      expect(getLogs.mock.calls.length).toBeGreaterThan(1)
+      expect(rescuedAt).toBe(Math.floor((now - 5000 * 1000) / 1000) * 1000)
+    })
+
+    it('should give the time of the block that wrote the items when it rescues them', async () => {
+      jest
+        .spyOn(provider, 'waitForTransaction')
+        .mockResolvedValue({ status: 1, blockNumber: latest - 10 } as any)
+      await expect(chain.rescueItems(COLLECTION, ENTRIES)).resolves.toBe(
+        Math.floor((now - 20 * 1000) / 1000) * 1000
+      )
     })
 
     it('should give nothing when the items were not rescued in that time', async () => {

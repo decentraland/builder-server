@@ -1,8 +1,15 @@
 import { buildEntityMetadata } from '../Item/hashes'
 
+// Resolved by isFeatureFlagEnabled as `builder-auto-curation`: the validator judges collections.
+export const AUTO_CURATION_FEATURE_FLAG = 'auto-curation'
+// Resolved as `builder-auto-curation-review-flow`: its verdicts are stored and act, and creators see them.
+export const AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG =
+  'auto-curation-review-flow'
+
 export const MAX_VALIDATION_ATTEMPTS_PER_DAY = 5
 // The reviewed_by of a curation the validator decided.
 export const VALIDATOR_REVIEWER = 'validator'
+export const SWEEP_INTERVAL_MS = 10 * 60 * 1000
 // The validator job drops a request with more items without answering.
 export const MAX_VALIDATION_ITEMS = 50
 
@@ -30,6 +37,8 @@ export type ValidationSlackThread = { channel: string; threadTs: string }
 export type ValidationManifest = {
   validationId: string
   collectionId: string
+  /** An approval puts it on sale too: the marketplace shows it on every item. */
+  collectionName: string
   items: ValidationManifestItem[]
   slack?: ValidationSlackThread
 }
@@ -71,6 +80,8 @@ export type ValidationResult = {
   // Only with verdict "error": whether sending the collection again may decide it.
   retryable?: boolean
   attestation?: VerdictAttestation
+  // Only with an unsigned pass: the item content that the validator's AI left to a person.
+  doubtedContentHash?: string
 }
 
 export const UNSUPPORTED_VALIDATION_REASON = 'unsupported'
@@ -116,6 +127,7 @@ export const validationResultSchema = Object.freeze({
       required: ['payload', 'signature'],
       additionalProperties: false,
     },
+    doubtedContentHash: token,
     items: {
       type: 'array',
       maxItems: MAX_VALIDATION_ITEMS,

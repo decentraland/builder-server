@@ -10,6 +10,7 @@ import {
 import {
   CollectionEventAttributes,
   CollectionEventType,
+  REVIEW_STAGE_EVENT_TYPES,
 } from './CollectionEvent/CollectionEvent.types'
 import { CurationStatus } from './Curation.types'
 import { ItemCuration } from './ItemCuration/ItemCuration.model'
@@ -39,6 +40,7 @@ export type CurationReactionState = {
   /** The latest start's verdict, a hand-off included. */
   verdict?: Pick<CollectionEventAttributes, 'type' | 'payload'>
   latestApproval?: Pick<CollectionEventAttributes, 'created_at'>
+  isBeingApproved?: boolean
 }
 
 /** The reactions a review thread's root should carry: at most one for the curator and one for the automated review. */
@@ -55,7 +57,7 @@ export async function getCurationReactions(
   collection: CollectionAttributes
 ): Promise<CurationReaction[]> {
   const collectionId = collection.id
-  const [curation, latestStart, latestApproval] = await Promise.all([
+  const [curation, latestStart, latestApproval, stage] = await Promise.all([
     isTPCollection(collection)
       ? getThirdPartyCuration(collectionId)
       : CollectionCuration.findLatestByCollectionId(collectionId),
@@ -66,6 +68,10 @@ export async function getCurationReactions(
     CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_APPROVED
+    ),
+    CollectionEvent.findLatestByCollectionIdAndTypes(
+      collectionId,
+      REVIEW_STAGE_EVENT_TYPES
     ),
   ])
   const verdict = latestStart
@@ -79,6 +85,8 @@ export async function getCurationReactions(
     latestStart,
     verdict,
     latestApproval,
+    isBeingApproved:
+      stage?.type === CollectionEventType.REVIEW_APPROVAL_REQUESTED,
   })
 }
 
@@ -120,7 +128,7 @@ async function getThirdPartyCuration(
 }
 
 function pickCuratorReaction(
-  { curation }: CurationReactionState,
+  { curation, isBeingApproved }: CurationReactionState,
   automated: CurationReaction | undefined
 ): CurationReaction | undefined {
   switch (curation?.status) {
@@ -135,8 +143,8 @@ function pickCuratorReaction(
       if (curation.assignee) {
         return CurationReaction.ASSIGNED
       }
-      // While the automated review runs, the collection is not in the curators' queue yet.
-      return automated === CurationReaction.AUTOMATED_RUNNING
+      // While the automated review or approval runs, the collection is not in the curators' queue yet.
+      return automated === CurationReaction.AUTOMATED_RUNNING || isBeingApproved
         ? undefined
         : CurationReaction.AWAITING_CURATOR
     default:

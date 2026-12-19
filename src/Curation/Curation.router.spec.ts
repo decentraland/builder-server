@@ -49,9 +49,7 @@ jest.mock('./notifications')
 jest.mock('./slackThreads')
 jest.mock('./AutoCuration.service')
 jest.mock('./collectionLock', () => ({
-  withCollectionLock: jest.fn((_: string, task: () => Promise<unknown>) =>
-    task()
-  ),
+  withCollectionLock: jest.fn(),
 }))
 
 const mockIsCommitteeMember = isCommitteeMember as jest.Mock
@@ -85,6 +83,9 @@ describe('when handling a request', () => {
   const submittedChanges = { collection: {}, items: [{ id: 'changed' }] }
 
   beforeEach(() => {
+    ;(withCollectionLock as jest.Mock).mockImplementation(
+      (_: string, task: () => Promise<unknown>) => task()
+    )
     router = new CurationRouter(new ExpressApp())
     ;(AutoCurationService.prototype
       .prepareChanges as jest.Mock).mockResolvedValue(submittedChanges)
@@ -802,6 +803,9 @@ describe('when handling a request', () => {
           describe('and the curation already had that status', () => {
             beforeEach(() => {
               jest.restoreAllMocks()
+              ;(withCollectionLock as jest.Mock).mockImplementation(
+                (_: string, task: () => Promise<unknown>) => task()
+              )
               service = mockServiceWithAccess(CollectionCuration, true)
               mockIsCommitteeMember.mockResolvedValueOnce(true)
               jest.spyOn(service, 'getLatestById').mockResolvedValueOnce({
@@ -2481,8 +2485,6 @@ describe('when handling a request', () => {
 
     describe('and another instance holds the collection while the auto curation is on', () => {
       beforeEach(() => {
-        ;(AutoCurationService.prototype
-          .isReviewFlowEnabled as jest.Mock).mockResolvedValue(true)
         ;(withCollectionLock as jest.Mock).mockRejectedValueOnce(
           new CollectionBusyError('some id')
         )

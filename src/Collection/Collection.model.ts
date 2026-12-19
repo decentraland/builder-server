@@ -5,6 +5,7 @@ import { CollectionCuration } from '../Curation/CollectionCuration'
 import { ItemCuration } from '../Curation/ItemCuration'
 import {
   CollectionEvent,
+  APPROVAL_FAILED_REASON,
   PUBLISH_FAILED_REASON,
   judgedStartCondition,
 } from '../Curation/CollectionEvent/CollectionEvent.model'
@@ -103,8 +104,9 @@ const hasPendingItemCuration = () =>
 /**
  * The collection's automated review is running: its latest request is pending and its newest event that moves the
  * review (an assignment, a changes note or a comment doesn't) is a start or an error the sweep will re-send, for a
- * run started since the cutoff, as the sweep measures it. An informational run never counts: a curator decides anyway,
- * so the collection stays in TO_REVIEW, even where the creators' site still shows it as auto-reviewing.
+ * run started since the cutoff, as the sweep measures it. The automatic approval that follows a pass counts too. An
+ * informational run never counts: a curator decides anyway, so the collection stays in TO_REVIEW, even where the
+ * creators' site still shows it as auto-reviewing.
  */
 const isAutoReviewing = (since: Date | undefined) =>
   since
@@ -122,6 +124,8 @@ const isAutoReviewing = (since: Date | undefined) =>
         CollectionEventType.REVIEW_AUTOMATED_STARTED
       } AND run_start.payload->>'validationId' = latest_stage.payload->>'validationId' AND run_start.created_at >= ${since} AND run_start.payload->>'informational' IS DISTINCT FROM 'true') AND (latest_stage.type = ${
         CollectionEventType.REVIEW_AUTOMATED_STARTED
+      } OR latest_stage.type = ${
+        CollectionEventType.REVIEW_APPROVAL_REQUESTED
       } OR (latest_stage.type = ${
         CollectionEventType.REVIEW_AUTOMATED_ERROR
       } AND COALESCE(latest_stage.payload->>'retryable' = 'true' OR latest_stage.payload->>'reason' = ${PUBLISH_FAILED_REASON}, false)))))`
@@ -639,8 +643,8 @@ export class Collection extends Model<CollectionAttributes> {
   }
 
   /**
-   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict or at
-   * an appeal, and with an on-chain item whose stored hash differs from the latest judged one, or that no run judged:
+   * Published standard collections whose latest curation is pending, whose review stands at an automated verdict, at
+   * a pass that could not be approved automatically or at an appeal, and with an on-chain item whose stored hash differs from the latest judged one, or that no run judged:
    * only the chain tells whether that one changed. The service narrows the appeals to those of a curator's rejection.
    */
   static findPendingWithEditedItems() {
@@ -653,7 +657,11 @@ export class Collection extends Model<CollectionAttributes> {
           AND collections.contract_address IS NOT NULL
           AND collections.third_party_id IS NULL
           AND (
-            SELECT stage.type
+            SELECT CASE
+                WHEN stage.payload->>'reason' = ${APPROVAL_FAILED_REASON}
+                  THEN ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
+                ELSE stage.type
+              END
               FROM ${raw(CollectionEvent.tableName)} stage
               WHERE stage.collection_id = collections.id
                 AND stage.type = ANY(${REVIEW_STAGE_EVENT_TYPES})

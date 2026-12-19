@@ -8,6 +8,7 @@ import {
   HUMAN_DECISION_EVENT_TYPES,
   JUDGED_VERDICT_EVENT_TYPES,
   NewCollectionEvent,
+  REVIEW_STAGE_EVENT_TYPES,
 } from './CollectionEvent.types'
 
 export const SWEEP_EXHAUSTED_REASON = 'sweep_exhausted'
@@ -15,6 +16,7 @@ export const TOO_LARGE_REASON = 'too_large'
 export const UNSUPPORTED_ITEMS_REASON = 'unsupported_items'
 // The request never reached the topic; the sweep re-sends it.
 export const PUBLISH_FAILED_REASON = 'publish_failed'
+export const APPROVAL_FAILED_REASON = 'approval_failed'
 
 // A human_required carrying a validationId is the validator handing unsupported items to a curator.
 const VERDICT_EVENT_TYPES = [
@@ -226,6 +228,73 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
     return Number(counts[0]?.count ?? 0)
   }
 
+  static async findApprovalRequest(
+    collectionId: string,
+    approvalId: string
+  ): Promise<CollectionEventAttributes | undefined> {
+    const events = await this.query<CollectionEventAttributes>(SQL`
+      SELECT *
+        FROM ${raw(this.tableName)}
+        WHERE collection_id = ${collectionId}
+          AND type = ${CollectionEventType.REVIEW_APPROVAL_REQUESTED}
+          AND payload->>'approvalId' = ${approvalId}
+        LIMIT 1`)
+    return events[0]
+  }
+
+  /** The approvals requested and not finished: nothing moved their review since. */
+  static findOpenApprovalRequests(): Promise<CollectionEventAttributes[]> {
+    return this.query<CollectionEventAttributes>(SQL`
+      SELECT requested.*
+        FROM ${raw(this.tableName)} requested
+        WHERE requested.type = ${CollectionEventType.REVIEW_APPROVAL_REQUESTED}
+          AND NOT EXISTS (
+            SELECT 1
+              FROM ${raw(this.tableName)} newer
+              WHERE newer.collection_id = requested.collection_id
+                AND newer.type = ANY(${REVIEW_STAGE_EVENT_TYPES})
+                AND newer.created_at > requested.created_at
+          )
+        ORDER BY requested.created_at`)
+  }
+
+  /** The requests of new collections whose approval failed since then, with nothing after it. */
+  static findFailedApprovalRequests(
+    since: Date
+  ): Promise<(CollectionEventAttributes & { failed_at: Date })[]> {
+    return this.query<CollectionEventAttributes & { failed_at: Date }>(SQL`
+      SELECT requested.*, failed.created_at AS failed_at
+        FROM ${raw(this.tableName)} requested
+        JOIN ${raw(this.tableName)} failed
+          ON failed.collection_id = requested.collection_id
+            AND failed.type = ${CollectionEventType.REVIEW_HUMAN_REQUIRED}
+            AND failed.payload->>'reason' = ${APPROVAL_FAILED_REASON}
+            AND failed.payload->>'approvalId' = requested.payload->>'approvalId'
+        WHERE requested.type = ${CollectionEventType.REVIEW_APPROVAL_REQUESTED}
+          AND requested.payload->>'wasApproved' IS NULL
+          AND failed.created_at > ${since}
+          AND NOT EXISTS (
+            SELECT 1
+              FROM ${raw(this.tableName)} newer
+              WHERE newer.collection_id = failed.collection_id
+                AND newer.type = ANY(${REVIEW_STAGE_EVENT_TYPES})
+                AND newer.created_at > failed.created_at
+          )
+        ORDER BY failed.created_at`)
+  }
+
+  static async countByTypeSince(
+    type: CollectionEventType,
+    since: Date
+  ): Promise<number> {
+    const counts = await this.query<{ count: string }>(SQL`
+      SELECT COUNT(*) AS count
+        FROM ${raw(this.tableName)}
+        WHERE type = ${type}
+          AND created_at >= ${since}`)
+    return Number(counts[0]?.count ?? 0)
+  }
+
   static async findVerdictByValidationId(
     collectionId: string,
     validationId: string
@@ -241,6 +310,19 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
           id DESC
         LIMIT 1`)
     return events[0]
+  }
+
+  /** The item contents that the validator's AI left to a person, in any validation of the collection. */
+  static async findDoubtedContentHashes(
+    collectionId: string
+  ): Promise<Set<string>> {
+    const rows = await this.query<{ hash: string }>(SQL`
+      SELECT DISTINCT payload->>'doubtedContentHash' AS hash
+        FROM ${raw(this.tableName)}
+        WHERE collection_id = ${collectionId}
+          AND type = ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
+          AND payload->>'doubtedContentHash' IS NOT NULL`)
+    return new Set(rows.map(({ hash }) => hash))
   }
 
   /** Latest starts within the window that got a retryable error or are older than the threshold, with no final verdict and no later curator decision. */

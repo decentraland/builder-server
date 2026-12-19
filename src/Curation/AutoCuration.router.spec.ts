@@ -476,6 +476,17 @@ describe('AutoCuration router', () => {
         })
       })
 
+      it('should store the content that the AI doubted', () => {
+        const doubted = { ...result, doubtedContentHash: 'aHash' }
+        return postSigned(url, doubted)
+          .expect(204)
+          .then(() => {
+            expect(mockRecordEventOnce).toHaveBeenCalledWith(
+              expect.objectContaining({ payload: doubted })
+            )
+          })
+      })
+
       describe('and the result carries every field the validator job sends', () => {
         beforeEach(() => {
           result = {

@@ -1,9 +1,11 @@
 import { db } from '../database'
+import { AutoApprovalService } from './AutoApproval.service'
 import { AutoCurationService } from './AutoCuration.service'
 import { runAutoCurationSweep, SWEEP_LOCK_KEY } from './sweep'
 
 jest.mock('../database', () => ({ db: { query: jest.fn() } }))
 jest.mock('./AutoCuration.service')
+jest.mock('./AutoApproval.service')
 
 const mockQuery = db.query as jest.Mock
 
@@ -43,6 +45,7 @@ describe('when running the auto curation sweep', () => {
 
       expect(service.sweepStaleValidations).toHaveBeenCalledTimes(1)
       expect(service.revalidateEditedCollections).toHaveBeenCalledTimes(1)
+      expect(AutoApprovalService.prototype.sweep).toHaveBeenCalledTimes(1)
       expect(
         mockQuery
       ).toHaveBeenLastCalledWith('SELECT pg_advisory_unlock($1)', [

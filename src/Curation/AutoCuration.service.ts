@@ -3,13 +3,17 @@ import { createConsoleLogComponent } from '@well-known-components/logger'
 import { env, utils } from 'decentraland-commons'
 import { isFeatureFlagEnabled } from '../utils/features'
 import { isTPCollection } from '../utils/urn'
+import { getStartOfTodayUTC } from '../utils/dates'
 import { Collection } from '../Collection/Collection.model'
 import { CollectionAttributes } from '../Collection/Collection.types'
 import { Item } from '../Item/Item.model'
 import { ItemAttributes } from '../Item/Item.types'
-import { VIDEO_PATH } from '../Item/utils'
 import { sanitizeItemContents } from '../Item/sanitize'
-import { buildEntityMetadata, calculateItemContentHash } from '../Item/hashes'
+import {
+  buildEntityMetadata,
+  calculateItemContentHash,
+  getHashedContents,
+} from '../Item/hashes'
 import { collectionAPI } from '../ethereum/api/collection'
 import { generatePaginatedResponse, getOffset } from '../Pagination/utils'
 import {
@@ -17,6 +21,7 @@ import {
   CollectionCurationAttributes,
 } from './CollectionCuration'
 import {
+  APPROVAL_FAILED_REASON,
   CollectionEvent,
   CollectionEventActor,
   CollectionEventAttributes,
@@ -43,7 +48,10 @@ import {
   syncCurationThread,
 } from './slackThreads'
 import { withCollectionLock } from './collectionLock'
+import { AutoApprovalService } from './AutoApproval.service'
 import {
+  AUTO_CURATION_FEATURE_FLAG,
+  AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG,
   MAX_VALIDATION_ITEMS,
   CollectionEventsPage,
   MAX_VALIDATION_ATTEMPTS_PER_DAY,
@@ -68,11 +76,7 @@ import {
   ValidationLimitReachedError,
 } from './AutoCuration.errors'
 
-// Resolved by isFeatureFlagEnabled as `builder-auto-curation`: the validator judges collections.
-export const AUTO_CURATION_FEATURE_FLAG = 'auto-curation'
-// Resolved as `builder-auto-curation-review-flow`: its verdicts are stored and act, and creators see them.
-export const AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG =
-  'auto-curation-review-flow'
+export { AUTO_CURATION_FEATURE_FLAG, AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG }
 // A job may hold a collection for up to 55 minutes and SQS redelivers it after 30, so a start is lost only well after that.
 export const STALE_VALIDATION_MS = 2 * 60 * 60 * 1000
 export const SWEEP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000
@@ -94,6 +98,9 @@ const VERDICT_EVENT_TYPE_BY_VERDICT: Record<
 
 const CURATOR_DECIDES_NOTICE =
   'A curator rejected it before, so a curator decides.'
+
+const READY_FOR_CURATOR_NOTICE = 'It is ready for a curator approval.'
+const APPROVING_NOTICE = 'It is being approved automatically.'
 
 const logger = createConsoleLogComponent().getLogger('AutoCuration')
 let warnedMissingTopic = false
@@ -127,12 +134,6 @@ export type SubmittedChanges = {
 
 export const LIMIT_REACHED_REASON = 'limit_reached'
 
-export function getStartOfTodayUTC(now = new Date()): Date {
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  )
-}
-
 /** Counts the automated reviews a creator used: every start that is not a sweep re-send, an edit run or a request that was never sent. */
 export function countValidationAttempts(
   events: CollectionEventAttributes[]
@@ -162,13 +163,15 @@ export function countValidationAttempts(
   return attempts
 }
 
-/** What a creator must not read: the id a validator result is matched by, its attestation and the raw failures. */
+/** What a creator must not read: the id a validator result is matched by, its attestation, what its AI doubted and the raw failures. */
 export function redactCollectionEvent(
   event: CollectionEventAttributes
 ): CollectionEventAttributes {
   const payload = utils.omit<Record<string, unknown>>(event.payload, [
     'validationId',
     'attestation',
+    'doubtedContentHash',
+    'detail',
   ])
   if (Array.isArray(payload.items)) {
     payload.items = payload.items.map((item) =>
@@ -179,6 +182,8 @@ export function redactCollectionEvent(
 }
 
 export class AutoCurationService {
+  constructor(private approvals = new AutoApprovalService()) {}
+
   /** The flag, as long as there is a topic to publish on: without one every trigger would only alert curators. */
   async isEnabled(): Promise<boolean> {
     if (!(await isFeatureFlagEnabled(AUTO_CURATION_FEATURE_FLAG))) {
@@ -349,7 +354,7 @@ export class AutoCurationService {
         // The checks ran before the request was stored: a concurrent request may have started a run since.
         if (await this.wasOvertaken(changes)) {
           logger.warn(
-            `Not validating the changes of collection ${collection.id} again: another request started a run or used the daily limit meanwhile`
+            `Not validating the changes of collection ${collection.id} again: another request started a run or an approval meanwhile`
           )
           return undefined
         }
@@ -498,12 +503,33 @@ export class AutoCurationService {
     const notices = await withCollectionLock(collectionId, () =>
       this.doHandleValidationResult(collectionId, result)
     )
+    if (result.verdict === 'passed') {
+      await this.requestApproval(collectionId, result.validationId, notices)
+    }
     await sendNotices(notices)
     // A rejection that acts has no notice of its own (the validator's run summary says it in the thread); a notice
     // syncs by itself.
     if (!notices.some((notice) => notice.collectionId === collectionId)) {
       void syncCurationThread(collectionId)
     }
+  }
+
+  /** Asks for the approval of a pass that can do without a curator, and says in its notice what comes next. */
+  private async requestApproval(
+    collectionId: string,
+    validationId: string,
+    notices: CurationNotice[]
+  ): Promise<void> {
+    const approval = await this.approvals.request(collectionId, validationId)
+    const notice = notices.find(
+      (notice) => notice.collectionId === collectionId
+    )
+    if (!approval || !notice) {
+      return
+    }
+    notice.text = approval.requested
+      ? notice.text.replace(READY_FOR_CURATOR_NOTICE, APPROVING_NOTICE)
+      : `${notice.text} It is not approved automatically: ${approval.reason}.`
   }
 
   async getEvents(
@@ -650,22 +676,21 @@ export class AutoCurationService {
 
     for (const item of items) {
       const cleanItem = sanitizeItemContents(item)
-      const contents: Record<string, string> = {}
-      for (const [path, hash] of Object.entries(cleanItem.contents)) {
-        if (path !== VIDEO_PATH) {
-          contents[path] = hash
-        }
-      }
 
       manifestItems.push({
         itemId: item.id,
         contentHash: await this.getContentHash(item, collection),
         metadata: buildEntityMetadata(cleanItem, collection),
-        contents,
+        contents: getHashedContents(cleanItem),
       })
     }
 
-    return { validationId, collectionId: collection.id, items: manifestItems }
+    return {
+      validationId,
+      collectionId: collection.id,
+      collectionName: collection.name,
+      items: manifestItems,
+    }
   }
 
   private async doOnStandardCollectionPublished(
@@ -725,10 +750,15 @@ export class AutoCurationService {
     const isAppealToCurator =
       latestStage?.type === CollectionEventType.REVIEW_APPEAL_REQUESTED &&
       (await this.wasRejectedByCurator(collection.id))
+    // Its verdict was a pass, and the edit may be what stopped the approval.
+    const isFailedApproval =
+      latestStage?.type === CollectionEventType.REVIEW_HUMAN_REQUIRED &&
+      latestStage.payload.reason === APPROVAL_FAILED_REASON
     if (
       !latestStage ||
       (!JUDGED_VERDICT_EVENT_TYPES.includes(latestStage.type) &&
-        !isAppealToCurator)
+        !isAppealToCurator &&
+        !isFailedApproval)
     ) {
       return undefined
     }
@@ -1010,7 +1040,7 @@ export class AutoCurationService {
               )}. ${
                 informational
                   ? CURATOR_DECIDES_NOTICE
-                  : 'It is ready for a curator approval.'
+                  : READY_FOR_CURATOR_NOTICE
               }`,
         })
         break
@@ -1127,6 +1157,14 @@ export class AutoCurationService {
    */
   private async wasOvertaken(changes: SubmittedChanges): Promise<boolean> {
     const collectionId = changes.collection.id
+    // A pass that arrived meanwhile is being approved. The edit stops that approval, and the sweep validates it then.
+    const stage = await CollectionEvent.findLatestByCollectionIdAndTypes(
+      collectionId,
+      REVIEW_STAGE_EVENT_TYPES
+    )
+    if (stage?.type === CollectionEventType.REVIEW_APPROVAL_REQUESTED) {
+      return true
+    }
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED
@@ -1224,7 +1262,12 @@ export class AutoCurationService {
       return {
         event,
         collection,
-        manifest: { validationId, collectionId: collection.id, items: [] },
+        manifest: {
+          validationId,
+          collectionId: collection.id,
+          collectionName: collection.name,
+          items: [],
+        },
         tooManyItems: items.length,
       }
     }
@@ -1434,6 +1477,14 @@ export class AutoCurationService {
    * after it: their decision ends the review, whatever the validator answers later.
    */
   private async isValidationInProgress(collectionId: string): Promise<boolean> {
+    const stage = await CollectionEvent.findLatestByCollectionIdAndTypes(
+      collectionId,
+      REVIEW_STAGE_EVENT_TYPES
+    )
+    // The pass is being approved on-chain: what it approves must not change under it.
+    if (stage?.type === CollectionEventType.REVIEW_APPROVAL_REQUESTED) {
+      return true
+    }
     const latestStart = await CollectionEvent.findLatestByCollectionIdAndType(
       collectionId,
       CollectionEventType.REVIEW_AUTOMATED_STARTED

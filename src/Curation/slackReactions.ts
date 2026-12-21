@@ -14,7 +14,8 @@ import {
 } from './CollectionEvent/CollectionEvent.types'
 import { CurationStatus } from './Curation.types'
 import { ItemCuration } from './ItemCuration/ItemCuration.model'
-import { ValidationFinding, VALIDATOR_REVIEWER } from './AutoCuration.types'
+import { VALIDATOR_REVIEWER } from './AutoCuration.types'
+import { countWarnings } from './warnings'
 
 const FINAL_ERROR_REASONS = [SWEEP_EXHAUSTED_REASON, TOO_LARGE_REASON]
 
@@ -191,25 +192,4 @@ function pickAutomatedReaction({
 
 function hasWarnings(payload: Record<string, unknown>): boolean {
   return countWarnings(payload).warnings > 0
-}
-
-export function countWarnings(
-  payload: Record<string, unknown>
-): {
-  warnings: number
-  itemsWithWarnings: number
-  items: number
-} {
-  const items = Array.isArray(payload.items) ? payload.items : []
-  let warnings = 0
-  let itemsWithWarnings = 0
-  for (const item of items as { findings?: ValidationFinding[] }[]) {
-    const found = Array.isArray(item?.findings)
-      ? item.findings.filter((finding) => finding?.severity === 'warning')
-          .length
-      : 0
-    warnings += found
-    itemsWithWarnings += found > 0 ? 1 : 0
-  }
-  return { warnings, itemsWithWarnings, items: items.length }
 }

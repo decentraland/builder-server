@@ -59,7 +59,7 @@ import {
 } from './approvalQueue'
 import { withCollectionLock } from './collectionLock'
 import { curationNotifications } from './notifications'
-import { countWarnings } from './slackReactions'
+import { countWarnings } from './warnings'
 
 // Approvals run one at a time, so the last of a full day's queue waits for hours.
 export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000

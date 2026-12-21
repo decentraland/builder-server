@@ -499,7 +499,7 @@ export class AutoApprovalService {
       // Another try may clear the same content by chance. Changed content has another hash, so it gets a new review.
       if (doubted.has(contentHash)) {
         return {
-          blocker: `the AI review left item ${item.id} to a curator before and it has not changed`,
+          blocker: `the validator left item ${item.id} to a curator before and it has not changed`,
         }
       }
       if (!item.contents[IMAGE_PATH]) {

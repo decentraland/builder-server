@@ -316,6 +316,21 @@ describe('AutoApprovalService', () => {
       expect(since.getTime()).toBeLessThanOrEqual(after - 24 * 3600 * 1000)
     })
 
+    describe('and AUTO_APPROVAL_DAILY_LIMIT lowers the limit', () => {
+      beforeEach(() => {
+        process.env.AUTO_APPROVAL_DAILY_LIMIT = '2'
+      })
+
+      afterEach(() => {
+        delete process.env.AUTO_APPROVAL_DAILY_LIMIT
+      })
+
+      it('should refuse at the lowered limit', async () => {
+        mockCount.mockResolvedValue(2)
+        await expectRefusal('limit of 2')
+      })
+    })
+
     it('should leave it to a curator when the graph does not answer', async () => {
       mockFetchItems.mockResolvedValue([])
       await expectRefusal('could not be requested')

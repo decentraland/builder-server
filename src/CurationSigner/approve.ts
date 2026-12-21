@@ -3,7 +3,7 @@ import {
   ApprovalMessage,
   ApprovalPlan,
   ApprovalPlanItem,
-  MAX_DAILY_APPROVALS,
+  getMaxDailyApprovals,
 } from '../Curation/AutoApproval.types'
 import { BuilderClient } from './builder'
 import { CatalystDeployer } from './catalyst'
@@ -115,9 +115,10 @@ export async function approveCollection(
   )
   // Resuming an approval this wallet started doesn't count twice.
   recent.delete(address.toLowerCase())
-  if (recent.size >= MAX_DAILY_APPROVALS) {
+  const limit = getMaxDailyApprovals()
+  if (recent.size >= limit) {
     throw new ApprovalRefusedError(
-      `the wallet already changed ${recent.size} collections in 24 hours, the limit is ${MAX_DAILY_APPROVALS}`
+      `the wallet already changed ${recent.size} collections in 24 hours, the limit is ${limit}`
     )
   }
 

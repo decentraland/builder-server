@@ -34,8 +34,15 @@ Anything else ends in `review.human_required` with `reason: 'approval_failed'` a
 network, relayer or Catalyst failure after four attempts, and silence after 6 hours. A curator's approval resumes
 whatever was left halfway. An item edited meanwhile stops the approval too, and the sweep validates it again.
 
-An item that the validator's AI left to a person (`doubtedContentHash` in its result) stays with a curator until its content
-changes, whatever a later validation says.
+An item that the validator's AI left to a person (an item's `needsCurator` of kind `doubted` in its result, or the
+`doubtedContentHash` that older validator builds sent) stays with a curator until its content changes, whatever a later
+validation says.
+
+A pass the validator did not sign carries, on each passed item a curator has to approve, `needsCurator: { kind, reason }`:
+`unjudged` (no check covers part of it, such as sound or code), `doubted` (its AI asked for a person) or `incomplete`
+(that check did not finish). Any other refusal of a pass records `review.approval_declined` with
+`{ validationId, reason }`, such as the daily limit. Neither moves the review, which stays at the pass, and creators
+see neither. The Slack notice of the pass gives the first item's reason or the refusal.
 
 Only a decision stops an approval: assigning a curator doesn't, as it doesn't stop a validator's verdict.
 

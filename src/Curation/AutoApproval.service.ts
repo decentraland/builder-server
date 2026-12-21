@@ -70,6 +70,7 @@ const APPROVAL_REQUEUE_EVERY_MS = 60 * 60 * 1000
 const LATE_APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000
 
 const IMAGE_PATH = 'image.png'
+export const UNSIGNED_PASS_REASON = 'the validator did not sign its verdict'
 
 const logger = createConsoleLogComponent().getLogger('AutoApproval')
 
@@ -380,13 +381,17 @@ export class AutoApprovalService {
     if (!isActionablePass(stage, validationId)) {
       return undefined
     }
-    const refuse = (reason: string) => ({ requested: false as const, reason })
+    const refuse = async (reason: string) => {
+      await this.recordDecline(collection.id, validationId, reason)
+      return { requested: false as const, reason }
+    }
 
     const attestation = stage.payload.attestation as
       | VerdictAttestation
       | undefined
+    // No decline is recorded: the validator says why on the items it left to a curator.
     if (!attestation) {
-      return refuse('the validator did not sign its verdict')
+      return { requested: false, reason: UNSIGNED_PASS_REASON }
     }
     const curation = await CollectionCuration.findLatestByCollectionId(
       collection.id
@@ -420,17 +425,15 @@ export class AutoApprovalService {
       // Tells a collection to open from one that a curator disables meanwhile.
       ...(chain.collection.isApproved ? { wasApproved: true } : {}),
     }
+    const limit = getMaxDailyApprovals()
     // The daily count is everyone's, so it is taken under a lock of its own, held only for this.
-    return withCollectionLock('approval-limit', async () => {
+    const requested = await withCollectionLock('approval-limit', async () => {
       const recent = await CollectionEvent.countByTypeSince(
         CollectionEventType.REVIEW_APPROVAL_REQUESTED,
         new Date(Date.now() - APPROVAL_LIMIT_WINDOW_MS)
       )
-      const limit = getMaxDailyApprovals()
       if (recent >= limit) {
-        return refuse(
-          `the limit of ${limit} automatic approvals in 24 hours was reached`
-        )
+        return undefined
       }
       const event = await CollectionEvent.record({
         collection_id: collection.id,
@@ -441,6 +444,12 @@ export class AutoApprovalService {
       })
       return { event }
     })
+    return (
+      requested ??
+      refuse(
+        `the limit of ${limit} automatic approvals in 24 hours was reached`
+      )
+    )
   }
 
   /**
@@ -490,7 +499,7 @@ export class AutoApprovalService {
       // Another try may clear the same content by chance. Changed content has another hash, so it gets a new review.
       if (doubted.has(contentHash)) {
         return {
-          blocker: `the AI review left item ${item.id} to a curator before and it has not changed`,
+          blocker: `the validator left item ${item.id} to a curator before and it has not changed`,
         }
       }
       if (!item.contents[IMAGE_PATH]) {
@@ -664,6 +673,42 @@ export class AutoApprovalService {
         }`
       )
       return false
+    }
+  }
+
+  /**
+   * Tells curators why a pass is theirs to approve. It moves nothing: the review still stands at the pass, so a
+   * redelivered result is declined again and only the first is kept.
+   */
+  private async recordDecline(
+    collectionId: string,
+    validationId: string,
+    reason: string
+  ): Promise<void> {
+    try {
+      const latest = await CollectionEvent.findLatestByCollectionIdAndType(
+        collectionId,
+        CollectionEventType.REVIEW_APPROVAL_DECLINED
+      )
+      if (
+        latest?.payload.validationId === validationId &&
+        latest.payload.reason === reason
+      ) {
+        return
+      }
+      await CollectionEvent.record({
+        collection_id: collectionId,
+        type: CollectionEventType.REVIEW_APPROVAL_DECLINED,
+        actor: CollectionEventActor.SYSTEM,
+        actor_address: null,
+        payload: { validationId, reason },
+      })
+    } catch (error) {
+      logger.error(
+        `Error recording why collection ${collectionId} is not approved automatically: ${
+          (error as Error).message
+        }`
+      )
     }
   }
 

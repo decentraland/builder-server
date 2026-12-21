@@ -98,7 +98,7 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
     return rows[0]
   }
 
-  /** Comments are skipped: a conversation never changes where the review stands. */
+  /** Comments and declined approvals are skipped: neither changes where the review stands. */
   static async findLatestByCollectionId(
     collectionId: string
   ): Promise<CollectionEventAttributes | undefined> {
@@ -106,7 +106,10 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
       SELECT *
         FROM ${raw(this.tableName)}
         WHERE collection_id = ${collectionId}
-          AND type <> ${CollectionEventType.REVIEW_COMMENT}
+          AND type <> ALL(${[
+            CollectionEventType.REVIEW_COMMENT,
+            CollectionEventType.REVIEW_APPROVAL_DECLINED,
+          ]})
         ORDER BY created_at DESC, id DESC
         LIMIT 1`)
     return events[0]
@@ -174,12 +177,14 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
   static findPageByCollectionId(
     collectionId: string,
     limit: number,
-    offset: number
+    offset: number,
+    excludedTypes: CollectionEventType[] = []
   ): Promise<CollectionEventWithTotalCount[]> {
     return this.query<CollectionEventWithTotalCount>(SQL`
       SELECT *, COUNT(*) OVER() AS total_count
         FROM ${raw(this.tableName)}
         WHERE collection_id = ${collectionId}
+          AND type <> ALL(${excludedTypes})
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
         OFFSET ${offset}`)
@@ -312,16 +317,27 @@ export class CollectionEvent extends Model<CollectionEventAttributes> {
     return events[0]
   }
 
-  /** The item contents that the validator's AI left to a person, in any validation of the collection. */
+  /**
+   * The item contents that the validator's AI left to a person, in any validation of the collection: an item's
+   * `needsCurator` of kind `doubted`, or the `doubtedContentHash` that older validator builds sent.
+   */
   static async findDoubtedContentHashes(
     collectionId: string
   ): Promise<Set<string>> {
     const rows = await this.query<{ hash: string }>(SQL`
-      SELECT DISTINCT payload->>'doubtedContentHash' AS hash
+      SELECT payload->>'doubtedContentHash' AS hash
         FROM ${raw(this.tableName)}
         WHERE collection_id = ${collectionId}
           AND type = ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
-          AND payload->>'doubtedContentHash' IS NOT NULL`)
+          AND payload->>'doubtedContentHash' IS NOT NULL
+      UNION
+      SELECT item->>'contentHash' AS hash
+        FROM ${raw(this.tableName)} passed
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(passed.payload->'items', '[]'::jsonb)) item
+        WHERE passed.collection_id = ${collectionId}
+          AND passed.type = ${CollectionEventType.REVIEW_AUTOMATED_PASSED}
+          AND item->'needsCurator'->>'kind' = 'doubted'
+          AND item->>'contentHash' IS NOT NULL`)
     return new Set(rows.map(({ hash }) => hash))
   }
 

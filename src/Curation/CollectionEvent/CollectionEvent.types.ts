@@ -7,6 +7,7 @@ export enum CollectionEventType {
   REVIEW_AUTOMATED_ERROR = 'review.automated_error',
   REVIEW_APPEAL_REQUESTED = 'review.appeal_requested',
   REVIEW_APPROVAL_REQUESTED = 'review.approval_requested',
+  REVIEW_APPROVAL_DECLINED = 'review.approval_declined',
   REVIEW_ASSIGNED = 'review.assigned',
   REVIEW_APPROVED = 'review.approved',
   REVIEW_REJECTED = 'review.rejected',
@@ -24,13 +25,19 @@ export const JUDGED_VERDICT_EVENT_TYPES: CollectionEventType[] = [
   CollectionEventType.REVIEW_AUTOMATED_REJECTED,
 ]
 
-/** The events that move a review: an assignment or a comment doesn't. */
+/** Only curators read these: creators don't learn why their pass was not approved automatically. */
+export const CURATOR_ONLY_EVENT_TYPES: CollectionEventType[] = [
+  CollectionEventType.REVIEW_APPROVAL_DECLINED,
+]
+
+/** The events that move a review: an assignment, a comment or a declined approval doesn't. */
 export const REVIEW_STAGE_EVENT_TYPES: CollectionEventType[] = Object.values(
   CollectionEventType
 ).filter(
   (type) =>
     type !== CollectionEventType.REVIEW_ASSIGNED &&
-    type !== CollectionEventType.REVIEW_COMMENT
+    type !== CollectionEventType.REVIEW_COMMENT &&
+    type !== CollectionEventType.REVIEW_APPROVAL_DECLINED
 )
 
 export enum CollectionEventActor {

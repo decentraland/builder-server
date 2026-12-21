@@ -487,6 +487,57 @@ describe('AutoCuration router', () => {
           })
       })
 
+      describe('and an item says why a curator has to approve it', () => {
+        let needsCurator: Record<string, unknown>
+
+        beforeEach(() => {
+          needsCurator = {
+            kind: 'doubted',
+            reason: 'the AI asked for a person',
+          }
+        })
+
+        const withNeedsCurator = () => ({
+          ...result,
+          items: [{ ...(result.items as object[])[0], needsCurator }],
+        })
+
+        it('should store it with the item', () => {
+          const body = withNeedsCurator()
+          return postSigned(url, body)
+            .expect(204)
+            .then(() => {
+              expect(mockRecordEventOnce).toHaveBeenCalledWith(
+                expect.objectContaining({ payload: body })
+              )
+            })
+        })
+
+        it('should drop a field it does not know', () => {
+          const body = withNeedsCurator()
+          needsCurator = { ...needsCurator, unexpected: true }
+          return postSigned(url, withNeedsCurator())
+            .expect(204)
+            .then(() => {
+              expect(mockRecordEventOnce).toHaveBeenCalledWith(
+                expect.objectContaining({ payload: body })
+              )
+            })
+        })
+
+        it.each([
+          ['an unknown kind', { kind: 'maybe' }],
+          ['a reason over the size limit', { reason: 'a'.repeat(1001) }],
+          ['an empty reason', { reason: '' }],
+          ['no reason', { reason: undefined }],
+        ])('should respond with a 400 when it has %s', (_, change) => {
+          needsCurator = { ...needsCurator, ...change }
+          return postSigned(url, withNeedsCurator())
+            .expect(400)
+            .then(() => expect(mockRecordEventOnce).not.toHaveBeenCalled())
+        })
+      })
+
       describe('and the result carries every field the validator job sends', () => {
         beforeEach(() => {
           result = {
@@ -638,7 +689,8 @@ describe('AutoCuration router', () => {
             expect(mockFindEventsPage).toHaveBeenCalledWith(
               dbCollectionMock.id,
               10,
-              0
+              0,
+              [CollectionEventType.REVIEW_APPROVAL_DECLINED]
             )
             expect(response.body).toEqual({
               ok: true,
@@ -669,7 +721,8 @@ describe('AutoCuration router', () => {
             expect(mockFindEventsPage).toHaveBeenCalledWith(
               dbCollectionMock.id,
               10,
-              99990
+              99990,
+              [CollectionEventType.REVIEW_APPROVAL_DECLINED]
             )
           })
       })

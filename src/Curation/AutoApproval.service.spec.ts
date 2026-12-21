@@ -179,13 +179,30 @@ describe('AutoApprovalService', () => {
   })
 
   describe('when requesting an approval', () => {
-    const expectRefusal = async (reason: string | RegExp) => {
+    const expectRefusal = async (
+      reason: string | RegExp,
+      { isDeclineRecorded = true } = {}
+    ) => {
       const outcome = await service.request(collectionId, validationId)
       expect(outcome).toEqual({
         requested: false,
         reason: expect.stringMatching(reason),
       })
-      expect(mockRecord).not.toHaveBeenCalled()
+      if (isDeclineRecorded) {
+        expect(mockRecord).toHaveBeenCalledTimes(1)
+        expect(mockRecord).toHaveBeenCalledWith({
+          collection_id: collectionId,
+          type: CollectionEventType.REVIEW_APPROVAL_DECLINED,
+          actor: CollectionEventActor.SYSTEM,
+          actor_address: null,
+          payload: {
+            validationId,
+            reason: (outcome as { reason: string }).reason,
+          },
+        })
+      } else {
+        expect(mockRecord).not.toHaveBeenCalled()
+      }
       expect(mockEnqueue).not.toHaveBeenCalled()
     }
 
@@ -254,9 +271,20 @@ describe('AutoApprovalService', () => {
       ).resolves.toBeUndefined()
     })
 
-    it('should refuse a verdict that is not signed', async () => {
+    it('should refuse a verdict that is not signed, leaving the why to its items', async () => {
       delete pass.payload.attestation
-      await expectRefusal('did not sign')
+      await expectRefusal('did not sign', { isDeclineRecorded: false })
+    })
+
+    it('should keep the reason when the decline cannot be recorded', async () => {
+      mockCount.mockResolvedValue(MAX_DAILY_APPROVALS)
+      mockRecord.mockRejectedValue(new Error('down'))
+      await expect(
+        service.request(collectionId, validationId)
+      ).resolves.toEqual({
+        requested: false,
+        reason: expect.stringContaining(`limit of ${MAX_DAILY_APPROVALS}`),
+      })
     })
 
     it('should refuse an item that is not as it was validated', async () => {

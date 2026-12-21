@@ -55,7 +55,7 @@ export function getMaxDailyApprovals(): number {
   const value = Number(raw)
   return raw &&
     Number.isInteger(value) &&
-    value >= 0 &&
+    value >= 1 &&
     value < MAX_DAILY_APPROVALS
     ? value
     : MAX_DAILY_APPROVALS

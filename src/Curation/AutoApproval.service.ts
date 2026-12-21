@@ -50,6 +50,7 @@ import {
   AUTOMATIC_APPROVAL_FEATURE_FLAG,
   MAX_APPROVAL_DETAIL_LENGTH,
   MAX_DAILY_APPROVALS,
+  getMaxDailyApprovals,
 } from './AutoApproval.types'
 import {
   enqueueApproval,
@@ -424,9 +425,10 @@ export class AutoApprovalService {
         CollectionEventType.REVIEW_APPROVAL_REQUESTED,
         new Date(Date.now() - APPROVAL_LIMIT_WINDOW_MS)
       )
-      if (recent >= MAX_DAILY_APPROVALS) {
+      const limit = getMaxDailyApprovals()
+      if (recent >= limit) {
         return refuse(
-          `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`
+          `the limit of ${limit} automatic approvals in 24 hours was reached`
         )
       }
       const event = await CollectionEvent.record({

@@ -48,6 +48,18 @@ export const MAX_APPROVAL_DETAIL_LENGTH = 1000
 export const AUTOMATIC_APPROVAL_FEATURE_FLAG = 'automatic-approval'
 /** Both the server and the job enforce it, the job from the chain, so neither alone can go past it. */
 export const MAX_DAILY_APPROVALS = 50
+
+/** AUTO_APPROVAL_DAILY_LIMIT can only lower the limit, so a test environment can reach it with a few collections. */
+export function getMaxDailyApprovals(): number {
+  const raw = process.env.AUTO_APPROVAL_DAILY_LIMIT?.trim()
+  const value = Number(raw)
+  return raw &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value < MAX_DAILY_APPROVALS
+    ? value
+    : MAX_DAILY_APPROVALS
+}
 // A rolling window: a calendar day would allow twice the limit around midnight.
 export const APPROVAL_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000
 

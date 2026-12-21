@@ -59,6 +59,7 @@ import {
 } from './approvalQueue'
 import { withCollectionLock } from './collectionLock'
 import { curationNotifications } from './notifications'
+import { countWarnings } from './warnings'
 
 // Approvals run one at a time, so the last of a full day's queue waits for hours.
 export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000
@@ -538,10 +539,32 @@ export class AutoApprovalService {
       this.recordApproval(request)
     )
     if (outcome === 'recorded') {
+      await this.logApproval(request)
       void curationNotifications.approvedAutomatically(collectionId)
     } else if (outcome === 'rejected') {
       void curationNotifications.approvedDespiteRejection(collectionId)
     }
+  }
+
+  /** One line per approval, so that approvals with and without warnings can be counted from the logs. */
+  private async logApproval(request: CollectionEventAttributes): Promise<void> {
+    const { approvalId, validationId } = request.payload
+    let warnings = 'warnings unknown'
+    try {
+      const pass = await CollectionEvent.findVerdictByValidationId(
+        request.collection_id,
+        validationId as string
+      )
+      if (pass) {
+        const count = countWarnings(pass.payload)
+        warnings = `${count.warnings} warnings in ${count.itemsWithWarnings} of ${count.items} items`
+      }
+    } catch (error) {
+      logger.warn(`Error counting warnings: ${(error as Error).message}`)
+    }
+    logger.info(
+      `Collection ${request.collection_id} approved automatically (validation ${validationId}, approval ${approvalId}): ${warnings}`
+    )
   }
 
   /**

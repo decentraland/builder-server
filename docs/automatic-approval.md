@@ -47,6 +47,23 @@ counts, from the Committee's `MetaTransactionExecuted` logs, the collections its
 refusing at 50. It reads the flag again before opening a collection. The validator's signature lasts 6 hours, as long
 as the server lets an approval run, so an older pass is never acted on.
 
+## Counting approvals with warnings
+
+Collections that pass with warnings are approved like any other. For each approval it records, the server logs one
+line saying how many warnings the pass had:
+
+```
+[INFO] (AutoApproval): Collection <id> approved automatically (validation <validationId>, approval <approvalId>): 2 warnings in 1 of 3 items
+```
+
+It says `warnings unknown` when the pass can't be read. To count both groups, search the server logs for
+`approved automatically` and split on `: 0 warnings` (no warnings) versus the other counts, for example:
+
+```
+grep 'approved automatically' server.log | grep -c ': 0 warnings'
+grep 'approved automatically' server.log | grep 'warnings in' | grep -vc ': 0 warnings'
+```
+
 ## Stopping it
 
 The `builder-automatic-approval` flag stops new approvals and hands the ones under way to a curator, but it is read

@@ -487,6 +487,19 @@ export class CurationRouter extends Router {
         )
       }
 
+      // A stale screen can still offer Reject after the request was approved (e.g. automatically).
+      if (
+        type === CurationType.COLLECTION &&
+        curation.status === CurationStatus.APPROVED &&
+        curationJSON.status === CurationStatus.REJECTED
+      ) {
+        throw new HTTPError(
+          "The collection's review was already approved",
+          { id },
+          STATUS_CODES.conflict
+        )
+      }
+
       if (type === CurationType.ITEM) {
         const { rowCount } = await CollectionCuration.updateByItemId(id)
         if (rowCount === 0) {

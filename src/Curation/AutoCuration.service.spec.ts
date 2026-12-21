@@ -9,7 +9,10 @@ import { Item } from '../Item/Item.model'
 import { ItemAttributes } from '../Item/Item.types'
 import { collectionAPI } from '../ethereum/api/collection'
 import { isFeatureFlagEnabled } from '../utils/features'
-import { AutoApprovalService } from './AutoApproval.service'
+import {
+  AutoApprovalService,
+  UNSIGNED_PASS_REASON,
+} from './AutoApproval.service'
 import { CollectionCuration } from './CollectionCuration'
 import {
   CollectionEvent,
@@ -1231,7 +1234,7 @@ describe('AutoCurationService', () => {
           beforeEach(() => {
             mockRequest.mockResolvedValue({
               requested: false,
-              reason: 'the validator did not sign its verdict',
+              reason: UNSIGNED_PASS_REASON,
             })
             ;(Item.findOne as jest.Mock).mockResolvedValue({
               ...item,
@@ -1269,7 +1272,7 @@ describe('AutoCurationService', () => {
         it('should say that the validator did not sign it when no item says why', async () => {
           mockRequest.mockResolvedValue({
             requested: false,
-            reason: 'the validator did not sign its verdict',
+            reason: UNSIGNED_PASS_REASON,
           })
 
           await service.handleValidationResult(dbCollectionMock.id, result)

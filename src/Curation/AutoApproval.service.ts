@@ -424,15 +424,13 @@ export class AutoApprovalService {
       ...(chain.collection.isApproved ? { wasApproved: true } : {}),
     }
     // The daily count is everyone's, so it is taken under a lock of its own, held only for this.
-    return withCollectionLock('approval-limit', async () => {
+    const requested = await withCollectionLock('approval-limit', async () => {
       const recent = await CollectionEvent.countByTypeSince(
         CollectionEventType.REVIEW_APPROVAL_REQUESTED,
         new Date(Date.now() - APPROVAL_LIMIT_WINDOW_MS)
       )
       if (recent >= MAX_DAILY_APPROVALS) {
-        return refuse(
-          `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`
-        )
+        return undefined
       }
       const event = await CollectionEvent.record({
         collection_id: collection.id,
@@ -443,6 +441,12 @@ export class AutoApprovalService {
       })
       return { event }
     })
+    return (
+      requested ??
+      refuse(
+        `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`
+      )
+    )
   }
 
   /**
@@ -647,13 +651,26 @@ export class AutoApprovalService {
     }
   }
 
-  /** Tells curators why a pass is theirs to approve. It moves nothing: the review still stands at the pass. */
+  /**
+   * Tells curators why a pass is theirs to approve. It moves nothing: the review still stands at the pass, so a
+   * redelivered result is declined again and only the first is kept.
+   */
   private async recordDecline(
     collectionId: string,
     validationId: string,
     reason: string
   ): Promise<void> {
     try {
+      const latest = await CollectionEvent.findLatestByCollectionIdAndType(
+        collectionId,
+        CollectionEventType.REVIEW_APPROVAL_DECLINED
+      )
+      if (
+        latest?.payload.validationId === validationId &&
+        latest.payload.reason === reason
+      ) {
+        return
+      }
       await CollectionEvent.record({
         collection_id: collectionId,
         type: CollectionEventType.REVIEW_APPROVAL_DECLINED,

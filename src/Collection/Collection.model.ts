@@ -103,7 +103,7 @@ const hasPendingItemCuration = () =>
 
 /**
  * The collection's automated review is running: its latest request is pending and its newest event that moves the
- * review (an assignment, a changes note or a comment doesn't) is a start or an error the sweep will re-send, for a
+ * review (an assignment, a changes note, a comment or a declined approval doesn't) is a start or an error the sweep will re-send, for a
  * run started since the cutoff, as the sweep measures it. The automatic approval that follows a pass counts too. An
  * informational run never counts: a curator decides anyway, so the collection stays in TO_REVIEW, even where the
  * creators' site still shows it as auto-reviewing.
@@ -118,6 +118,8 @@ const isAutoReviewing = (since: Date | undefined) =>
         CollectionEventType.REVIEW_ASSIGNED
       }, ${CollectionEventType.CHANGES_SUBMITTED}, ${
         CollectionEventType.REVIEW_COMMENT
+      }, ${
+        CollectionEventType.REVIEW_APPROVAL_DECLINED
       }) ORDER BY latest_events.created_at DESC, latest_events.id DESC LIMIT 1) latest_stage WHERE EXISTS (SELECT 1 FROM ${raw(
         CollectionEvent.tableName
       )} run_start WHERE run_start.collection_id = collections.id AND run_start.type = ${

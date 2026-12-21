@@ -276,6 +276,19 @@ describe('AutoApprovalService', () => {
       await expectRefusal('did not sign', { isDeclineRecorded: false })
     })
 
+    it('should not record the same decline again for a redelivered result', async () => {
+      mockCount.mockResolvedValue(MAX_DAILY_APPROVALS)
+      ;(CollectionEvent.findLatestByCollectionIdAndType as jest.Mock).mockResolvedValue(
+        buildEvent(CollectionEventType.REVIEW_APPROVAL_DECLINED, {
+          validationId,
+          reason: `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`,
+        })
+      )
+      await expectRefusal(`limit of ${MAX_DAILY_APPROVALS}`, {
+        isDeclineRecorded: false,
+      })
+    })
+
     it('should keep the reason when the decline cannot be recorded', async () => {
       mockCount.mockResolvedValue(MAX_DAILY_APPROVALS)
       mockRecord.mockRejectedValue(new Error('down'))

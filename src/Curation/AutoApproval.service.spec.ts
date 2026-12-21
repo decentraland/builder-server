@@ -346,7 +346,9 @@ describe('AutoApprovalService', () => {
 
     it('should leave it to a curator when the graph does not answer', async () => {
       mockFetchItems.mockResolvedValue([])
-      await expectRefusal('could not be requested')
+      await expectRefusal('could not be requested', {
+        isDeclineRecorded: false,
+      })
     })
 
     it('should hand it to a curator when it cannot be queued', async () => {

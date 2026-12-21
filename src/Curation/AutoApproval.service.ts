@@ -171,9 +171,7 @@ export class AutoApprovalService {
           (error as Error).message
         }`
       )
-      const reason = 'the approval could not be requested'
-      await this.recordDecline(collectionId, validationId, reason)
-      return { requested: false, reason }
+      return { requested: false, reason: 'the approval could not be requested' }
     }
   }
 

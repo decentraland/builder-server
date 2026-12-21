@@ -2257,7 +2257,7 @@ describe('when handling a request', () => {
       })
     })
 
-    describe('and the curator reverses a decision on the same request', () => {
+    describe('and a curator rejects a request that is already approved', () => {
       beforeEach(() => {
         jest
           .spyOn(service, 'getLatestById')
@@ -2287,16 +2287,56 @@ describe('when handling a request', () => {
         } as any
       })
 
-      it('should record the new rejection after the approval it reverses', async () => {
+      it('should refuse the rejection with a conflict and leave the request and the timeline untouched', async () => {
+        await expect(
+          router.updateCollectionCuration(req)
+        ).rejects.toMatchObject({
+          message: "The collection's review was already approved",
+          statusCode: STATUS_CODES.conflict,
+          data: { id: 'some id', reason: 'already_approved' },
+        })
+        expect(updateSpy).not.toHaveBeenCalled()
+        expect(mockRecordEvent).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('and a curator approves a request that was rejected', () => {
+      beforeEach(() => {
+        jest
+          .spyOn(ItemService.prototype, 'updateDCLItemsContent')
+          .mockResolvedValueOnce(undefined as any)
+        jest
+          .spyOn(service, 'getLatestById')
+          .mockReset()
+          .mockResolvedValueOnce({
+            id: 'curationId',
+            status: CurationStatus.REJECTED,
+            created_at: new Date('2026-11-10T10:00:00.000Z'),
+          } as any)
+        ;(CollectionEvent.findLatestByCollectionIdAndTypes as jest.Mock).mockResolvedValue(
+          {
+            type: CollectionEventType.REVIEW_REJECTED,
+            actor_address: 'ethaddress',
+            created_at: new Date('2026-11-10T11:00:00.000Z'),
+          }
+        )
+        req = {
+          auth: { ethAddress: 'ethAddress' },
+          params: { id: 'some id' },
+          body: { curation: { status: CurationStatus.APPROVED } },
+        } as any
+      })
+
+      it('should store the approval and record a review.approved event', async () => {
         await router.updateCollectionCuration(req)
 
+        expect(updateSpy).toHaveBeenCalledWith(
+          'curationId',
+          expect.objectContaining({ status: CurationStatus.APPROVED })
+        )
         expect(mockRecordEvent).toHaveBeenCalledWith(
           expect.objectContaining({
-            type: CollectionEventType.REVIEW_REJECTED,
-            payload: {
-              rejectionReasons: ['other'],
-              rejectionMessage: 'After all, no',
-            },
+            type: CollectionEventType.REVIEW_APPROVED,
           })
         )
       })

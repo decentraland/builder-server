@@ -357,6 +357,21 @@ describe('AutoApprovalService', () => {
       expect(since.getTime()).toBeLessThanOrEqual(after - 24 * 3600 * 1000)
     })
 
+    describe('and AUTO_APPROVAL_DAILY_LIMIT lowers the limit', () => {
+      beforeEach(() => {
+        process.env.AUTO_APPROVAL_DAILY_LIMIT = '2'
+      })
+
+      afterEach(() => {
+        delete process.env.AUTO_APPROVAL_DAILY_LIMIT
+      })
+
+      it('should refuse at the lowered limit', async () => {
+        mockCount.mockResolvedValue(2)
+        await expectRefusal('limit of 2')
+      })
+    })
+
     it('should leave it to a curator when the graph does not answer', async () => {
       mockFetchItems.mockResolvedValue([])
       await expectRefusal('could not be requested', {
@@ -551,6 +566,45 @@ describe('AutoApprovalService', () => {
         payload: { approvalId },
       })
       expect(curationNotifications.approvedAutomatically).toHaveBeenCalled()
+    })
+
+    describe('and the approval is recorded', () => {
+      const logged = () =>
+        (process.stderr.write as jest.Mock).mock.calls
+          .map((args) => String(args[0]))
+          .find((line) => line.includes('approved automatically'))
+
+      it('should log how many warnings the pass had', async () => {
+        pass.payload.items = [
+          {
+            findings: [
+              { severity: 'warning' },
+              { severity: 'warning' },
+              { severity: 'error' },
+            ],
+          },
+          { findings: [] },
+        ]
+        await send()
+        expect(logged()).toContain(
+          `Collection ${collectionId} approved automatically (validation ${validationId}, approval ${approvalId}): 2 warnings in 1 of 2 items`
+        )
+      })
+
+      it('should log no warnings when the pass had none', async () => {
+        pass.payload.items = [{ findings: [] }, { findings: [] }]
+        await send()
+        expect(logged()).toContain(': 0 warnings in 0 of 2 items')
+      })
+
+      it('should still approve it when the pass cannot be read', async () => {
+        mockVerdict
+          .mockImplementationOnce(async () => pass)
+          .mockRejectedValueOnce(new Error('down'))
+        await send()
+        expect(logged()).toContain(': warnings unknown')
+        expect(curationNotifications.approvedAutomatically).toHaveBeenCalled()
+      })
     })
 
     it('should store an approved request when the collection had none', async () => {

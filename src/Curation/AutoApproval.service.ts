@@ -50,6 +50,7 @@ import {
   AUTOMATIC_APPROVAL_FEATURE_FLAG,
   MAX_APPROVAL_DETAIL_LENGTH,
   MAX_DAILY_APPROVALS,
+  getMaxDailyApprovals,
 } from './AutoApproval.types'
 import {
   enqueueApproval,
@@ -58,6 +59,7 @@ import {
 } from './approvalQueue'
 import { withCollectionLock } from './collectionLock'
 import { curationNotifications } from './notifications'
+import { countWarnings } from './warnings'
 
 // Approvals run one at a time, so the last of a full day's queue waits for hours.
 export const APPROVAL_TIMEOUT_MS = 6 * 60 * 60 * 1000
@@ -423,13 +425,14 @@ export class AutoApprovalService {
       // Tells a collection to open from one that a curator disables meanwhile.
       ...(chain.collection.isApproved ? { wasApproved: true } : {}),
     }
+    const limit = getMaxDailyApprovals()
     // The daily count is everyone's, so it is taken under a lock of its own, held only for this.
     const requested = await withCollectionLock('approval-limit', async () => {
       const recent = await CollectionEvent.countByTypeSince(
         CollectionEventType.REVIEW_APPROVAL_REQUESTED,
         new Date(Date.now() - APPROVAL_LIMIT_WINDOW_MS)
       )
-      if (recent >= MAX_DAILY_APPROVALS) {
+      if (recent >= limit) {
         return undefined
       }
       const event = await CollectionEvent.record({
@@ -444,7 +447,7 @@ export class AutoApprovalService {
     return (
       requested ??
       refuse(
-        `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`
+        `the limit of ${limit} automatic approvals in 24 hours was reached`
       )
     )
   }
@@ -545,10 +548,32 @@ export class AutoApprovalService {
       this.recordApproval(request)
     )
     if (outcome === 'recorded') {
+      await this.logApproval(request)
       void curationNotifications.approvedAutomatically(collectionId)
     } else if (outcome === 'rejected') {
       void curationNotifications.approvedDespiteRejection(collectionId)
     }
+  }
+
+  /** One line per approval, so that approvals with and without warnings can be counted from the logs. */
+  private async logApproval(request: CollectionEventAttributes): Promise<void> {
+    const { approvalId, validationId } = request.payload
+    let warnings = 'warnings unknown'
+    try {
+      const pass = await CollectionEvent.findVerdictByValidationId(
+        request.collection_id,
+        validationId as string
+      )
+      if (pass) {
+        const count = countWarnings(pass.payload)
+        warnings = `${count.warnings} warnings in ${count.itemsWithWarnings} of ${count.items} items`
+      }
+    } catch (error) {
+      logger.warn(`Error counting warnings: ${(error as Error).message}`)
+    }
+    logger.info(
+      `Collection ${request.collection_id} approved automatically (validation ${validationId}, approval ${approvalId}): ${warnings}`
+    )
   }
 
   /**

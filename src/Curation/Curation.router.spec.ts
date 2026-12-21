@@ -28,7 +28,7 @@ import {
   ValidationInProgressError,
 } from './AutoCuration.errors'
 import { withCollectionLock } from './collectionLock'
-import { HTTPError, STATUS_CODES } from '../common/HTTPError'
+import { STATUS_CODES } from '../common/HTTPError'
 import { VIDEO_PATH } from '../Item/utils'
 import { ItemService } from '../Item/Item.service'
 import { isFeatureFlagEnabled } from '../utils/features'
@@ -2288,13 +2288,13 @@ describe('when handling a request', () => {
       })
 
       it('should refuse the rejection with a conflict and leave the request and the timeline untouched', async () => {
-        await expect(router.updateCollectionCuration(req)).rejects.toThrow(
-          new HTTPError(
-            "The collection's review was already approved",
-            { id: 'some id' },
-            STATUS_CODES.conflict
-          )
-        )
+        await expect(
+          router.updateCollectionCuration(req)
+        ).rejects.toMatchObject({
+          message: "The collection's review was already approved",
+          statusCode: STATUS_CODES.conflict,
+          data: { id: 'some id', reason: 'already_approved' },
+        })
         expect(updateSpy).not.toHaveBeenCalled()
         expect(mockRecordEvent).not.toHaveBeenCalled()
       })

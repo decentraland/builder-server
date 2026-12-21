@@ -1078,6 +1078,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The collection is not published, or a rejection was sent for a review that is already approved (`data.reason` is `already_approved`)
         '503':
           description: The collection is busy; retry shortly
 

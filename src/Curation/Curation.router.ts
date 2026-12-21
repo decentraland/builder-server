@@ -495,7 +495,7 @@ export class CurationRouter extends Router {
       ) {
         throw new HTTPError(
           "The collection's review was already approved",
-          { id },
+          { id, reason: 'already_approved' },
           STATUS_CODES.conflict
         )
       }
@@ -614,8 +614,8 @@ export class CurationRouter extends Router {
   }
 
   /**
-   * Keyed on the request, not on the row's status: a curator confirming the validator's rejection or reversing a
-   * decision is new, a PATCH retried after the update still is, a rejection resent with other reasons is an edit,
+   * Keyed on the request, not on the row's status: a curator confirming the validator's rejection or approving a
+   * rejected request is new, a PATCH retried after the update still is, a rejection resent with other reasons is an edit,
    * and a repeated decision by any curator is a repeat.
    */
   private classifyDecision = async (

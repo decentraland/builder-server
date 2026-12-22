@@ -1371,6 +1371,66 @@ describe('when handling a request', () => {
       })
     })
 
+    describe('when the latest collection curation is approved', () => {
+      let req: AuthRequest
+      let isOwnedOrManagedBy: jest.SpyInstance
+
+      beforeEach(() => {
+        service = mockServiceWithAccess(CollectionCuration, true)
+        jest
+          .spyOn(service, 'getLatestById')
+          .mockResolvedValueOnce({ status: CurationStatus.APPROVED } as any)
+        isOwnedOrManagedBy = jest.spyOn(
+          router.collectionService,
+          'isOwnedOrManagedBy'
+        )
+        req = {
+          auth: { ethAddress: 'ethAddress' },
+          params: { id: 'some id' },
+        } as any
+      })
+
+      describe('and a curator who does not own it opens a request', () => {
+        beforeEach(() => {
+          isOwnedOrManagedBy.mockResolvedValueOnce(false)
+        })
+
+        it('should refuse it as already approved without opening a request', async () => {
+          const createSpy = jest.spyOn(CollectionCuration, 'create')
+
+          await expect(router.insertCollectionCuration(req)).rejects.toThrow(
+            expect.objectContaining({
+              statusCode: STATUS_CODES.conflict,
+              data: { id: 'some id', reason: 'already_approved' },
+            })
+          )
+          expect(createSpy).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('and its creator sends changes', () => {
+        beforeEach(() => {
+          isOwnedOrManagedBy.mockResolvedValueOnce(true)
+        })
+
+        it('should open the request', async () => {
+          jest
+            .spyOn(Collection, 'findOne')
+            .mockResolvedValueOnce({ ...dbCollectionMock })
+          ;(AutoCurationService.prototype
+            .prepareChanges as jest.Mock).mockResolvedValueOnce(null)
+          const created = { id: 'new-request' }
+          jest
+            .spyOn(CollectionCuration, 'create')
+            .mockResolvedValueOnce(created as any)
+
+          await expect(router.insertCollectionCuration(req)).resolves.toBe(
+            created
+          )
+        })
+      })
+    })
+
     describe('when the validator rejected the publication before its own request arrived', () => {
       let req: AuthRequest
       let validatorRow: any

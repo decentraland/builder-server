@@ -742,6 +742,20 @@ export class CurationRouter extends Router {
       )
     }
 
+    // After an approval only its creator reopens the review, by sending changes: a curator's request there comes
+    // from a stale screen (e.g. a rejection sent after an automatic approval) and would reject a live collection.
+    if (
+      type === CurationType.COLLECTION &&
+      curation?.status === CurationStatus.APPROVED &&
+      !(await this.collectionService.isOwnedOrManagedBy(id, ethAddress))
+    ) {
+      throw new HTTPError(
+        "The collection's review was already approved",
+        { id, reason: 'already_approved' },
+        STATUS_CODES.conflict
+      )
+    }
+
     const openedByValidator =
       type === CurationType.COLLECTION &&
       !curationJSON?.assignee &&

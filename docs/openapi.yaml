@@ -1029,7 +1029,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: An automated review of the collection is running (only with the automated review flow on)
+          description: An automated review of the collection is running (only with the automated review flow on), or the latest review is approved and the caller neither owns nor manages the collection (`data.reason` is `already_approved`)
     patch:
       operationId: updateCollectionCuration
       tags: [Curations]

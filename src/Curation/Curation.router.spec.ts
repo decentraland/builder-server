@@ -1406,6 +1406,19 @@ describe('when handling a request', () => {
           )
           expect(createSpy).not.toHaveBeenCalled()
         })
+
+        it('should refuse it too when it assigns a curator', async () => {
+          const createSpy = jest.spyOn(CollectionCuration, 'create')
+          req = {
+            ...req,
+            body: { curation: { assignee: mockAddress } },
+          } as any
+
+          await expect(router.insertCollectionCuration(req)).rejects.toThrow(
+            expect.objectContaining({ statusCode: STATUS_CODES.conflict })
+          )
+          expect(createSpy).not.toHaveBeenCalled()
+        })
       })
 
       describe('and its creator sends changes', () => {

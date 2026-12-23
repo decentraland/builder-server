@@ -168,8 +168,8 @@ export function countValidationAttempts(
 }
 
 /**
- * What a creator must not read: the id a validator result is matched by, its attestation, what its AI doubted, why a
- * curator approves it and the raw failures.
+ * What a creator must not read: the id a validator result is matched by, its attestation, what its AI doubted, the
+ * committee's reason to approve it (`needsCurator`) and the raw failures. `curatorReasons` is theirs to read.
  */
 export function redactCollectionEvent(
   event: CollectionEventAttributes

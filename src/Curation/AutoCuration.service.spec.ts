@@ -1870,7 +1870,7 @@ describe('AutoCurationService', () => {
             findings: [],
             visualSummary: 'A hat',
             error: 'GET https://internal/render failed',
-            needsCurator: { kind: 'doubted', reason: 'the AI asked' },
+            needsCurator: { kind: 'unjudged', reason: 'has sound' },
             curatorReasons: [{ code: 'emote-sound' }],
           },
         ],

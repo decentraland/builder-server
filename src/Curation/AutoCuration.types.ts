@@ -74,7 +74,7 @@ export type ValidationResultItem = {
   error?: string
   // Only on a passed item of an unsigned pass. Curators read it; creators never do.
   needsCurator?: NeedsCurator
-  // On the same items. Creators read it, so the validator leaves out AI doubts and its own failures.
+  // On the same items. Creators read it, so the validator sends none for `doubted` or `incomplete` ones or its own failures.
   curatorReasons?: CuratorReason[]
 }
 

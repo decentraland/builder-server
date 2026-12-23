@@ -538,6 +538,66 @@ describe('AutoCuration router', () => {
         })
       })
 
+      describe('and an item says what its creator may read of why a curator has to approve it', () => {
+        let curatorReasons: Record<string, unknown>[]
+
+        beforeEach(() => {
+          curatorReasons = [
+            { code: 'emote-sound' },
+            { code: 'extra-file', file: 'notes.txt' },
+          ]
+        })
+
+        const withCuratorReasons = () => ({
+          ...result,
+          items: [{ ...(result.items as object[])[0], curatorReasons }],
+        })
+
+        it('should store them with the item', () => {
+          const body = withCuratorReasons()
+          return postSigned(url, body)
+            .expect(204)
+            .then(() => {
+              expect(mockRecordEventOnce).toHaveBeenCalledWith(
+                expect.objectContaining({ payload: body })
+              )
+            })
+        })
+
+        it('should drop a field it does not know', () => {
+          const body = withCuratorReasons()
+          curatorReasons = curatorReasons.map((reason) => ({
+            ...reason,
+            detail: 'the AI asked',
+          }))
+          return postSigned(url, withCuratorReasons())
+            .expect(204)
+            .then(() => {
+              expect(mockRecordEventOnce).toHaveBeenCalledWith(
+                expect.objectContaining({ payload: body })
+              )
+            })
+        })
+
+        it.each([
+          ['a reason without a code', [{ file: 'notes.txt' }]],
+          ['a code that is a sentence', [{ code: 'the AI asked' }]],
+          [
+            'a file name over the size limit',
+            [{ code: 'extra-file', file: 'a'.repeat(1025) }],
+          ],
+          [
+            'more reasons than allowed',
+            Array.from({ length: 51 }, () => ({ code: 'extra-file' })),
+          ],
+        ])('should respond with a 400 when it has %s', (_, reasons) => {
+          curatorReasons = reasons
+          return postSigned(url, withCuratorReasons())
+            .expect(400)
+            .then(() => expect(mockRecordEventOnce).not.toHaveBeenCalled())
+        })
+      })
+
       describe('and the result carries every field the validator job sends', () => {
         beforeEach(() => {
           result = {

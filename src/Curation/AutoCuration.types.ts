@@ -61,6 +61,9 @@ export type NeedsCuratorKind = 'unjudged' | 'doubted' | 'incomplete'
 
 export type NeedsCurator = { kind: NeedsCuratorKind; reason: string }
 
+/** What the creator may read of why a curator approves an item: a fixed code, and the file it is about. */
+export type CuratorReason = { code: string; file?: string }
+
 export type ValidationResultItem = {
   itemId: string
   contentHash: string
@@ -71,6 +74,8 @@ export type ValidationResultItem = {
   error?: string
   // Only on a passed item of an unsigned pass. Curators read it; creators never do.
   needsCurator?: NeedsCurator
+  // On the same items. Creators read it, so the validator leaves out AI doubts and its own failures.
+  curatorReasons?: CuratorReason[]
 }
 
 /** The verdict as the validator signed it, for the holder of its secret: this server only stores it. */
@@ -183,6 +188,20 @@ export const validationResultSchema = Object.freeze({
             },
             required: ['kind', 'reason'],
             additionalProperties: false,
+          },
+          curatorReasons: {
+            type: 'array',
+            maxItems: 50,
+            items: {
+              type: 'object',
+              properties: {
+                // Not an enum: a code added by a newer validator must not get the whole result refused.
+                code: token,
+                file: { type: 'string', maxLength: 1024 },
+              },
+              required: ['code'],
+              additionalProperties: false,
+            },
           },
         },
         required: ['itemId', 'contentHash', 'passed', 'findings'],

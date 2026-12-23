@@ -44,6 +44,11 @@ A pass the validator did not sign carries, on each passed item a curator has to 
 `{ validationId, reason }`, such as the daily limit. Neither moves the review, which stays at the pass, and creators
 see neither. The Slack notice of the pass gives the first item's reason or the refusal.
 
+What the creator may know comes apart, on the same items: `curatorReasons: [{ code, file? }]`, such as `emote-sound` or
+`smart-wearable`. The validator sends only the reasons that come from a fixed rule or that the creator can act on, so an
+AI doubt or a failure of ours has none and the creator sees that a curator reviews it, without why. The site turns each
+code into text and ignores the ones it doesn't know.
+
 Only a decision stops an approval: assigning a curator doesn't, as it doesn't stop a validator's verdict.
 
 The wallet is a member of the Curators Committee and holds no funds: it signs meta-transactions that Decentraland's

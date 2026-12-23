@@ -1871,6 +1871,7 @@ describe('AutoCurationService', () => {
             visualSummary: 'A hat',
             error: 'GET https://internal/render failed',
             needsCurator: { kind: 'doubted', reason: 'the AI asked' },
+            curatorReasons: [{ code: 'emote-sound' }],
           },
         ],
       })
@@ -1894,7 +1895,7 @@ describe('AutoCurationService', () => {
     })
 
     describe('and the caller is not a committee member', () => {
-      it("should drop the validation ids, the attestations, the validator failures and the curators' reasons of the automated review events and keep the rest", async () => {
+      it("should drop the validation ids, the attestations, the validator failures and the curators' reasons of the automated review events and keep the rest, the creator's reasons included", async () => {
         const page = await service.getEvents(dbCollectionMock.id, 2, 2, false)
 
         expect(mockFindEventsPage).toHaveBeenCalledWith(
@@ -1910,7 +1911,12 @@ describe('AutoCurationService', () => {
               payload: {
                 verdict: 'rejected',
                 items: [
-                  { itemId: item.id, findings: [], visualSummary: 'A hat' },
+                  {
+                    itemId: item.id,
+                    findings: [],
+                    visualSummary: 'A hat',
+                    curatorReasons: [{ code: 'emote-sound' }],
+                  },
                 ],
               },
             },

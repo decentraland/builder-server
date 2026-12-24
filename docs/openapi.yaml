@@ -3025,6 +3025,32 @@ components:
               error:
                 type: string
                 description: Why the item could not be validated
+              needsCurator:
+                type: object
+                description: Why a curator has to approve a passed item. Only shown to committee members
+                required: [kind, reason]
+                properties:
+                  kind:
+                    type: string
+                    enum: [unjudged, doubted, incomplete]
+                  reason:
+                    type: string
+              curatorReasons:
+                type: array
+                maxItems: 50
+                description: What the creator may know of why a curator approves the item
+                items:
+                  type: object
+                  required: [code]
+                  properties:
+                    code:
+                      type: string
+                      description: Open to new values
+                      example: extra-file
+                    file:
+                      type: string
+                      maxLength: 1024
+                      description: The file the reason is about, as the creator named it
 
     ItemCuration:
       type: object

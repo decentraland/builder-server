@@ -26,6 +26,7 @@ import {
   CollectionEventActor,
   CollectionEventAttributes,
   CollectionEventType,
+  CURATOR_ONLY_EVENT_TYPES,
   HUMAN_DECISION_EVENT_TYPES,
   isSweepResendableError,
   JUDGED_VERDICT_EVENT_TYPES,
@@ -48,7 +49,10 @@ import {
   syncCurationThread,
 } from './slackThreads'
 import { withCollectionLock } from './collectionLock'
-import { AutoApprovalService } from './AutoApproval.service'
+import {
+  AutoApprovalService,
+  UNSIGNED_PASS_REASON,
+} from './AutoApproval.service'
 import {
   AUTO_CURATION_FEATURE_FLAG,
   AUTO_CURATION_REVIEW_FLOW_FEATURE_FLAG,
@@ -163,19 +167,29 @@ export function countValidationAttempts(
   return attempts
 }
 
-/** What a creator must not read: the id a validator result is matched by, its attestation, what its AI doubted and the raw failures. */
+/**
+ * What a creator must not read: the id a validator result is matched by, its attestation, what its AI doubted, the
+ * committee's reason to approve it (`needsCurator`) and the raw failures. `curatorReasons` is theirs to read.
+ */
 export function redactCollectionEvent(
   event: CollectionEventAttributes
 ): CollectionEventAttributes {
-  const payload = utils.omit<Record<string, unknown>>(event.payload, [
+  const hiddenKeys = [
     'validationId',
     'attestation',
     'doubtedContentHash',
     'detail',
-  ])
+  ]
+  // Creators never get these events; the reason is dropped too in case one reaches them.
+  if (CURATOR_ONLY_EVENT_TYPES.includes(event.type)) {
+    hiddenKeys.push('reason')
+  }
+  const payload = utils.omit<Record<string, unknown>>(event.payload, hiddenKeys)
   if (Array.isArray(payload.items)) {
     payload.items = payload.items.map((item) =>
-      item && typeof item === 'object' ? utils.omit(item, ['error']) : item
+      item && typeof item === 'object'
+        ? utils.omit(item, ['error', 'needsCurator'])
+        : item
     )
   }
   return { ...event, payload }
@@ -504,7 +518,7 @@ export class AutoCurationService {
       this.doHandleValidationResult(collectionId, result)
     )
     if (result.verdict === 'passed') {
-      await this.requestApproval(collectionId, result.validationId, notices)
+      await this.requestApproval(collectionId, result, notices)
     }
     await sendNotices(notices)
     // A rejection that acts has no notice of its own (the validator's run summary says it in the thread); a notice
@@ -517,19 +531,31 @@ export class AutoCurationService {
   /** Asks for the approval of a pass that can do without a curator, and says in its notice what comes next. */
   private async requestApproval(
     collectionId: string,
-    validationId: string,
+    result: ValidationResult,
     notices: CurationNotice[]
   ): Promise<void> {
-    const approval = await this.approvals.request(collectionId, validationId)
+    const approval = await this.approvals.request(
+      collectionId,
+      result.validationId
+    )
     const notice = notices.find(
       (notice) => notice.collectionId === collectionId
     )
     if (!approval || !notice) {
       return
     }
-    notice.text = approval.requested
-      ? notice.text.replace(READY_FOR_CURATOR_NOTICE, APPROVING_NOTICE)
-      : `${notice.text} It is not approved automatically: ${approval.reason}.`
+    if (approval.requested) {
+      notice.text = notice.text.replace(
+        READY_FOR_CURATOR_NOTICE,
+        APPROVING_NOTICE
+      )
+      return
+    }
+    const reason =
+      (approval.reason === UNSIGNED_PASS_REASON &&
+        (await describeNeedsCurator(result))) ||
+      approval.reason
+    notice.text = `${notice.text} It is not approved automatically: ${reason}.`
   }
 
   async getEvents(
@@ -542,7 +568,8 @@ export class AutoCurationService {
       CollectionEvent.findPageByCollectionId(
         collectionId,
         limit,
-        getOffset(page, limit)
+        getOffset(page, limit),
+        canSeeValidationIds ? [] : CURATOR_ONLY_EVENT_TYPES
       ),
       Collection.findOne<CollectionAttributes>(collectionId),
     ])
@@ -1792,6 +1819,23 @@ async function withSlackThread(
 ): Promise<ValidationManifest> {
   const slack = await getValidationThread(manifest.collectionId)
   return slack ? { ...manifest, slack } : manifest
+}
+
+/** The first item the validator left to a curator, and why. */
+async function describeNeedsCurator(
+  result: ValidationResult
+): Promise<string | undefined> {
+  const flagged = result.items.find((item) => item.needsCurator)
+  if (!flagged?.needsCurator) {
+    return undefined
+  }
+  const item = await Item.findOne<ItemAttributes>(flagged.itemId).catch(
+    () => undefined
+  )
+  // Both come from outside the server and could forge lines of their own in the channel.
+  const name = escapeSlackText(toOneLine(item?.name ?? flagged.itemId))
+  const reason = escapeSlackText(toOneLine(flagged.needsCurator.reason))
+  return `${name}: ${reason}`
 }
 
 function describeCollection(

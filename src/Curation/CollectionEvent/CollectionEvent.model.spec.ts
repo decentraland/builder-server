@@ -12,12 +12,75 @@ describe('when finding the latest event of a collection', () => {
     jest.restoreAllMocks()
   })
 
-  it('should leave the comments out, so an open appeal stays the latest event', async () => {
+  it('should leave the comments and declined approvals out, so an open appeal stays the latest event', async () => {
     await CollectionEvent.findLatestByCollectionId('collectionId')
 
     const statement = querySpy.mock.calls[0][0]
-    expect(statement.text).toMatch(/type <> \$\d/)
-    expect(statement.values).toContain(CollectionEventType.REVIEW_COMMENT)
+    expect(statement.text).toMatch(/type <> ALL\(\$\d\)/)
+    expect(statement.values).toContainEqual([
+      CollectionEventType.REVIEW_COMMENT,
+      CollectionEventType.REVIEW_APPROVAL_DECLINED,
+    ])
+  })
+})
+
+describe('when reading a page of the events of a collection', () => {
+  let querySpy: jest.SpyInstance
+
+  beforeEach(() => {
+    querySpy = jest.spyOn(CollectionEvent, 'query').mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('should leave out the given types, also from the total', async () => {
+    await CollectionEvent.findPageByCollectionId('collectionId', 10, 0, [
+      CollectionEventType.REVIEW_APPROVAL_DECLINED,
+    ])
+
+    const statement = querySpy.mock.calls[0][0]
+    const text = statement.text.replace(/\s+/g, ' ')
+    expect(text).toContain(
+      'WHERE collection_id = $1 AND type <> ALL($2) ORDER BY'
+    )
+    expect(statement.values[1]).toEqual([
+      CollectionEventType.REVIEW_APPROVAL_DECLINED,
+    ])
+  })
+
+  it('should leave out nothing by default', async () => {
+    await CollectionEvent.findPageByCollectionId('collectionId', 10, 0)
+
+    expect(querySpy.mock.calls[0][0].values[1]).toEqual([])
+  })
+})
+
+describe('when finding the item contents the AI left to a person', () => {
+  let querySpy: jest.SpyInstance
+
+  beforeEach(() => {
+    querySpy = jest
+      .spyOn(CollectionEvent, 'query')
+      .mockResolvedValue([{ hash: 'hashA' }, { hash: 'hashB' }])
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('should read both the old top-level hash and the items marked as doubted', async () => {
+    await expect(
+      CollectionEvent.findDoubtedContentHashes('collectionId')
+    ).resolves.toEqual(new Set(['hashA', 'hashB']))
+
+    const text = querySpy.mock.calls[0][0].text.replace(/\s+/g, ' ')
+    expect(text).toContain("payload->>'doubtedContentHash' IS NOT NULL UNION")
+    expect(text).toContain(
+      "CROSS JOIN LATERAL jsonb_array_elements(COALESCE(passed.payload->'items', '[]'::jsonb)) item"
+    )
+    expect(text).toContain("AND item->'needsCurator'->>'kind' = 'doubted'")
   })
 })
 

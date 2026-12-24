@@ -179,13 +179,30 @@ describe('AutoApprovalService', () => {
   })
 
   describe('when requesting an approval', () => {
-    const expectRefusal = async (reason: string | RegExp) => {
+    const expectRefusal = async (
+      reason: string | RegExp,
+      { isDeclineRecorded = true } = {}
+    ) => {
       const outcome = await service.request(collectionId, validationId)
       expect(outcome).toEqual({
         requested: false,
         reason: expect.stringMatching(reason),
       })
-      expect(mockRecord).not.toHaveBeenCalled()
+      if (isDeclineRecorded) {
+        expect(mockRecord).toHaveBeenCalledTimes(1)
+        expect(mockRecord).toHaveBeenCalledWith({
+          collection_id: collectionId,
+          type: CollectionEventType.REVIEW_APPROVAL_DECLINED,
+          actor: CollectionEventActor.SYSTEM,
+          actor_address: null,
+          payload: {
+            validationId,
+            reason: (outcome as { reason: string }).reason,
+          },
+        })
+      } else {
+        expect(mockRecord).not.toHaveBeenCalled()
+      }
       expect(mockEnqueue).not.toHaveBeenCalled()
     }
 
@@ -254,9 +271,33 @@ describe('AutoApprovalService', () => {
       ).resolves.toBeUndefined()
     })
 
-    it('should refuse a verdict that is not signed', async () => {
+    it('should refuse a verdict that is not signed, leaving the why to its items', async () => {
       delete pass.payload.attestation
-      await expectRefusal('did not sign')
+      await expectRefusal('did not sign', { isDeclineRecorded: false })
+    })
+
+    it('should not record the same decline again for a redelivered result', async () => {
+      mockCount.mockResolvedValue(MAX_DAILY_APPROVALS)
+      ;(CollectionEvent.findLatestByCollectionIdAndType as jest.Mock).mockResolvedValue(
+        buildEvent(CollectionEventType.REVIEW_APPROVAL_DECLINED, {
+          validationId,
+          reason: `the limit of ${MAX_DAILY_APPROVALS} automatic approvals in 24 hours was reached`,
+        })
+      )
+      await expectRefusal(`limit of ${MAX_DAILY_APPROVALS}`, {
+        isDeclineRecorded: false,
+      })
+    })
+
+    it('should keep the reason when the decline cannot be recorded', async () => {
+      mockCount.mockResolvedValue(MAX_DAILY_APPROVALS)
+      mockRecord.mockRejectedValue(new Error('down'))
+      await expect(
+        service.request(collectionId, validationId)
+      ).resolves.toEqual({
+        requested: false,
+        reason: expect.stringContaining(`limit of ${MAX_DAILY_APPROVALS}`),
+      })
     })
 
     it('should refuse an item that is not as it was validated', async () => {
@@ -316,9 +357,26 @@ describe('AutoApprovalService', () => {
       expect(since.getTime()).toBeLessThanOrEqual(after - 24 * 3600 * 1000)
     })
 
+    describe('and AUTO_APPROVAL_DAILY_LIMIT lowers the limit', () => {
+      beforeEach(() => {
+        process.env.AUTO_APPROVAL_DAILY_LIMIT = '2'
+      })
+
+      afterEach(() => {
+        delete process.env.AUTO_APPROVAL_DAILY_LIMIT
+      })
+
+      it('should refuse at the lowered limit', async () => {
+        mockCount.mockResolvedValue(2)
+        await expectRefusal('limit of 2')
+      })
+    })
+
     it('should leave it to a curator when the graph does not answer', async () => {
       mockFetchItems.mockResolvedValue([])
-      await expectRefusal('could not be requested')
+      await expectRefusal('could not be requested', {
+        isDeclineRecorded: false,
+      })
     })
 
     it('should hand it to a curator when it cannot be queued', async () => {
@@ -508,6 +566,45 @@ describe('AutoApprovalService', () => {
         payload: { approvalId },
       })
       expect(curationNotifications.approvedAutomatically).toHaveBeenCalled()
+    })
+
+    describe('and the approval is recorded', () => {
+      const logged = () =>
+        (process.stderr.write as jest.Mock).mock.calls
+          .map((args) => String(args[0]))
+          .find((line) => line.includes('approved automatically'))
+
+      it('should log how many warnings the pass had', async () => {
+        pass.payload.items = [
+          {
+            findings: [
+              { severity: 'warning' },
+              { severity: 'warning' },
+              { severity: 'error' },
+            ],
+          },
+          { findings: [] },
+        ]
+        await send()
+        expect(logged()).toContain(
+          `Collection ${collectionId} approved automatically (validation ${validationId}, approval ${approvalId}): 2 warnings in 1 of 2 items`
+        )
+      })
+
+      it('should log no warnings when the pass had none', async () => {
+        pass.payload.items = [{ findings: [] }, { findings: [] }]
+        await send()
+        expect(logged()).toContain(': 0 warnings in 0 of 2 items')
+      })
+
+      it('should still approve it when the pass cannot be read', async () => {
+        mockVerdict
+          .mockImplementationOnce(async () => pass)
+          .mockRejectedValueOnce(new Error('down'))
+        await send()
+        expect(logged()).toContain(': warnings unknown')
+        expect(curationNotifications.approvedAutomatically).toHaveBeenCalled()
+      })
     })
 
     it('should store an approved request when the collection had none', async () => {

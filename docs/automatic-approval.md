@@ -34,8 +34,21 @@ Anything else ends in `review.human_required` with `reason: 'approval_failed'` a
 network, relayer or Catalyst failure after four attempts, and silence after 6 hours. A curator's approval resumes
 whatever was left halfway. An item edited meanwhile stops the approval too, and the sweep validates it again.
 
-An item that the validator's AI left to a person (`doubtedContentHash` in its result) stays with a curator until its content
-changes, whatever a later validation says.
+An item that the validator's AI left to a person (an item's `needsCurator` of kind `doubted` in its result, or the
+`doubtedContentHash` that older validator builds sent) stays with a curator until its content changes, whatever a later
+validation says.
+
+A pass the validator did not sign carries, on each passed item a curator has to approve, `needsCurator: { kind, reason }`:
+`unjudged` (no check covers part of it, such as sound or code), `doubted` (its AI asked for a person) or `incomplete`
+(that check did not finish). Any other refusal of a pass records `review.approval_declined` with
+`{ validationId, reason }`, such as the daily limit. Neither moves the review, which stays at the pass, and creators
+see neither. The Slack notice of the pass gives the first item's reason or the refusal.
+
+What the creator may know comes apart, on the same items: `curatorReasons: [{ code, file? }]`, such as `emote-sound` or
+`smart-wearable`. The validator sends only the reasons that come from a fixed rule or that the creator can act on, so a
+`doubted` or `incomplete` item, or a failure of ours, has none and the creator sees that a curator reviews it, without
+why. The one AI finding told is `thumbnail-honesty`, a warning that leaves the item `unjudged` rather than `doubted`: the creator can check the
+thumbnail before the curator does. The site turns each code into text and ignores the ones it doesn't know.
 
 Only a decision stops an approval: assigning a curator doesn't, as it doesn't stop a validator's verdict.
 
@@ -46,6 +59,23 @@ The job does not take the server's word for the limits: before writing anything 
 counts, from the Committee's `MetaTransactionExecuted` logs, the collections its wallet changed in the last 24 hours,
 refusing at 50. It reads the flag again before opening a collection. The validator's signature lasts 6 hours, as long
 as the server lets an approval run, so an older pass is never acted on.
+
+## Counting approvals with warnings
+
+Collections that pass with warnings are approved like any other. For each approval it records, the server logs one
+line saying how many warnings the pass had:
+
+```
+[INFO] (AutoApproval): Collection <id> approved automatically (validation <validationId>, approval <approvalId>): 2 warnings in 1 of 3 items
+```
+
+It says `warnings unknown` when the pass can't be read. To count both groups, search the server logs for
+`approved automatically` and split on `: 0 warnings` (no warnings) versus the other counts, for example:
+
+```
+grep 'approved automatically' server.log | grep -c ': 0 warnings'
+grep 'approved automatically' server.log | grep 'warnings in' | grep -vc ': 0 warnings'
+```
 
 ## Stopping it
 

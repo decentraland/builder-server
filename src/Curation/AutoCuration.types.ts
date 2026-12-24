@@ -56,6 +56,14 @@ export type ValidationFinding = {
   docs?: string
 }
 
+/** Why a passed item keeps its collection from being approved automatically: no check covers it, the AI doubted it, or its check did not finish. */
+export type NeedsCuratorKind = 'unjudged' | 'doubted' | 'incomplete'
+
+export type NeedsCurator = { kind: NeedsCuratorKind; reason: string }
+
+/** What the creator may read of why a curator approves an item: a fixed code, and the file it is about. */
+export type CuratorReason = { code: string; file?: string }
+
 export type ValidationResultItem = {
   itemId: string
   contentHash: string
@@ -64,6 +72,10 @@ export type ValidationResultItem = {
   visualSummary?: string
   unsupported?: boolean
   error?: string
+  // Only on a passed item of an unsigned pass. Curators read it; creators never do.
+  needsCurator?: NeedsCurator
+  // On the same items. Creators read it, so the validator sends none for `doubted` or `incomplete` ones or its own failures.
+  curatorReasons?: CuratorReason[]
 }
 
 /** The verdict as the validator signed it, for the holder of its secret: this server only stores it. */
@@ -80,7 +92,7 @@ export type ValidationResult = {
   // Only with verdict "error": whether sending the collection again may decide it.
   retryable?: boolean
   attestation?: VerdictAttestation
-  // Only with an unsigned pass: the item content that the validator's AI left to a person.
+  // Sent by older validator builds instead of an item's `needsCurator` of kind `doubted`; stored events still carry it.
   doubtedContentHash?: string
 }
 
@@ -99,6 +111,7 @@ export type CollectionEventsPage<T> = {
 // Generous bounds: the body is signed by the validator, and a 400 makes SQS re-run the whole collection.
 const shortText = { type: 'string', maxLength: 256 }
 const longText = { type: 'string', maxLength: 10000 }
+const MAX_NEEDS_CURATOR_REASON_LENGTH = 1000
 // Ids and versions reach the logs, so no whitespace or control characters. The version is the rules manifest's
 // semver, which may carry a build suffix.
 const token = {
@@ -160,6 +173,36 @@ export const validationResultSchema = Object.freeze({
           visualSummary: { type: 'string', maxLength: 50000 },
           unsupported: { type: 'boolean' },
           error: longText,
+          needsCurator: {
+            type: 'object',
+            properties: {
+              kind: {
+                type: 'string',
+                enum: ['unjudged', 'doubted', 'incomplete'],
+              },
+              reason: {
+                type: 'string',
+                minLength: 1,
+                maxLength: MAX_NEEDS_CURATOR_REASON_LENGTH,
+              },
+            },
+            required: ['kind', 'reason'],
+            additionalProperties: false,
+          },
+          curatorReasons: {
+            type: 'array',
+            maxItems: 50,
+            items: {
+              type: 'object',
+              properties: {
+                // Not an enum: a code added by a newer validator must not get the whole result refused.
+                code: token,
+                file: { type: 'string', maxLength: 1024 },
+              },
+              required: ['code'],
+              additionalProperties: false,
+            },
+          },
         },
         required: ['itemId', 'contentHash', 'passed', 'findings'],
       },

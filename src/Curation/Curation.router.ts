@@ -487,6 +487,19 @@ export class CurationRouter extends Router {
         )
       }
 
+      // A stale screen can still offer Reject after the request was approved (e.g. automatically).
+      if (
+        type === CurationType.COLLECTION &&
+        curation.status === CurationStatus.APPROVED &&
+        curationJSON.status === CurationStatus.REJECTED
+      ) {
+        throw new HTTPError(
+          "The collection's review was already approved",
+          { id, reason: 'already_approved' },
+          STATUS_CODES.conflict
+        )
+      }
+
       if (type === CurationType.ITEM) {
         const { rowCount } = await CollectionCuration.updateByItemId(id)
         if (rowCount === 0) {
@@ -601,8 +614,8 @@ export class CurationRouter extends Router {
   }
 
   /**
-   * Keyed on the request, not on the row's status: a curator confirming the validator's rejection or reversing a
-   * decision is new, a PATCH retried after the update still is, a rejection resent with other reasons is an edit,
+   * Keyed on the request, not on the row's status: a curator confirming the validator's rejection or approving a
+   * rejected request is new, a PATCH retried after the update still is, a rejection resent with other reasons is an edit,
    * and a repeated decision by any curator is a repeat.
    */
   private classifyDecision = async (
@@ -726,6 +739,20 @@ export class CurationRouter extends Router {
         'There is already an ongoing review request',
         { id },
         STATUS_CODES.badRequest
+      )
+    }
+
+    // After an approval only its creator reopens the review, by sending changes: a curator's request there comes
+    // from a stale screen (e.g. a rejection sent after an automatic approval) and would reject a live collection.
+    if (
+      type === CurationType.COLLECTION &&
+      curation?.status === CurationStatus.APPROVED &&
+      !(await this.collectionService.isOwnedOrManagedBy(id, ethAddress))
+    ) {
+      throw new HTTPError(
+        "The collection's review was already approved",
+        { id, reason: 'already_approved' },
+        STATUS_CODES.conflict
       )
     }
 

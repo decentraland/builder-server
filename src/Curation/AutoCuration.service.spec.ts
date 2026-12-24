@@ -9,7 +9,10 @@ import { Item } from '../Item/Item.model'
 import { ItemAttributes } from '../Item/Item.types'
 import { collectionAPI } from '../ethereum/api/collection'
 import { isFeatureFlagEnabled } from '../utils/features'
-import { AutoApprovalService } from './AutoApproval.service'
+import {
+  AutoApprovalService,
+  UNSIGNED_PASS_REASON,
+} from './AutoApproval.service'
 import { CollectionCuration } from './CollectionCuration'
 import {
   CollectionEvent,
@@ -51,6 +54,7 @@ import {
   AutoCurationService,
   countValidationAttempts,
   MAX_SWEEP_RESENDS,
+  redactCollectionEvent,
   STALE_VALIDATION_MS,
   SubmittedChanges,
   SWEEP_LOOKBACK_MS,
@@ -1226,6 +1230,61 @@ describe('AutoCurationService', () => {
           )
         })
 
+        describe('and the validator left an item to a curator without signing', () => {
+          beforeEach(() => {
+            mockRequest.mockResolvedValue({
+              requested: false,
+              reason: UNSIGNED_PASS_REASON,
+            })
+            ;(Item.findOne as jest.Mock).mockResolvedValue({
+              ...item,
+              name: 'Singing hat',
+            })
+            result = {
+              ...result,
+              items: [
+                {
+                  itemId: item.id,
+                  contentHash: 'localHash',
+                  passed: true,
+                  findings: [],
+                  needsCurator: {
+                    kind: 'unjudged',
+                    reason: 'no check listens to\nthe sound',
+                  },
+                },
+              ],
+            }
+          })
+
+          it("should name the item and the validator's reason instead", async () => {
+            await service.handleValidationResult(dbCollectionMock.id, result)
+
+            expect(mockNotifySlack).toHaveBeenCalledWith(
+              dbCollectionMock.id,
+              expect.stringContaining(
+                'It is not approved automatically: Singing hat: no check listens to the sound.'
+              )
+            )
+          })
+        })
+
+        it('should say that the validator did not sign it when no item says why', async () => {
+          mockRequest.mockResolvedValue({
+            requested: false,
+            reason: UNSIGNED_PASS_REASON,
+          })
+
+          await service.handleValidationResult(dbCollectionMock.id, result)
+
+          expect(mockNotifySlack).toHaveBeenCalledWith(
+            dbCollectionMock.id,
+            expect.stringContaining(
+              'It is not approved automatically: the validator did not sign its verdict.'
+            )
+          )
+        })
+
         it('should not ask to approve a rejection', async () => {
           await service.handleValidationResult(dbCollectionMock.id, {
             ...result,
@@ -1811,6 +1870,8 @@ describe('AutoCurationService', () => {
             findings: [],
             visualSummary: 'A hat',
             error: 'GET https://internal/render failed',
+            needsCurator: { kind: 'unjudged', reason: 'has sound' },
+            curatorReasons: [{ code: 'emote-sound' }],
           },
         ],
       })
@@ -1834,13 +1895,14 @@ describe('AutoCurationService', () => {
     })
 
     describe('and the caller is not a committee member', () => {
-      it('should drop the validation ids, the attestations and the validator failures of the automated review events and keep the rest', async () => {
+      it("should drop the validation ids, the attestations, the validator failures and the curators' reasons of the automated review events and keep the rest, the creator's reasons included", async () => {
         const page = await service.getEvents(dbCollectionMock.id, 2, 2, false)
 
         expect(mockFindEventsPage).toHaveBeenCalledWith(
           dbCollectionMock.id,
           2,
-          2
+          2,
+          [CollectionEventType.REVIEW_APPROVAL_DECLINED]
         )
         expect(page).toEqual({
           results: [
@@ -1849,7 +1911,12 @@ describe('AutoCurationService', () => {
               payload: {
                 verdict: 'rejected',
                 items: [
-                  { itemId: item.id, findings: [], visualSummary: 'A hat' },
+                  {
+                    itemId: item.id,
+                    findings: [],
+                    visualSummary: 'A hat',
+                    curatorReasons: [{ code: 'emote-sound' }],
+                  },
                 ],
               },
             },
@@ -1865,10 +1932,42 @@ describe('AutoCurationService', () => {
     })
 
     describe('and the caller is a committee member', () => {
-      it('should keep the validation ids, the attestations and the validator failures', async () => {
+      it("should keep the validation ids, the attestations, the validator failures and the curators' reasons", async () => {
         const page = await service.getEvents(dbCollectionMock.id, 1, 50, true)
 
         expect(page.results[0].payload).toEqual(aiEvent.payload)
+      })
+
+      it('should read the declined approvals too', async () => {
+        await service.getEvents(dbCollectionMock.id, 1, 50, true)
+
+        expect(mockFindEventsPage).toHaveBeenCalledWith(
+          dbCollectionMock.id,
+          50,
+          0,
+          []
+        )
+      })
+    })
+  })
+
+  describe('when redacting a declined approval for a creator', () => {
+    it('should drop its reason and its validation id', () => {
+      const event = buildEvent(CollectionEventType.REVIEW_APPROVAL_DECLINED, {
+        validationId: 'aValidation',
+        reason: 'the limit was reached',
+      })
+
+      expect(redactCollectionEvent(event).payload).toEqual({})
+    })
+
+    it('should keep the reason of the events that creators read', () => {
+      const event = buildEvent(CollectionEventType.REVIEW_HUMAN_REQUIRED, {
+        reason: 'limit_reached',
+      })
+
+      expect(redactCollectionEvent(event).payload).toEqual({
+        reason: 'limit_reached',
       })
     })
   })

@@ -1029,7 +1029,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: An automated review of the collection is running (only with the automated review flow on)
+          description: An automated review of the collection is running (only with the automated review flow on), or the latest review is approved and the caller neither owns nor manages the collection (`data.reason` is `already_approved`)
     patch:
       operationId: updateCollectionCuration
       tags: [Curations]
@@ -1078,6 +1078,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The collection is not published, or a rejection was sent for a review that is already approved (`data.reason` is `already_approved`)
         '503':
           description: The collection is busy; retry shortly
 
@@ -3023,6 +3025,32 @@ components:
               error:
                 type: string
                 description: Why the item could not be validated
+              needsCurator:
+                type: object
+                description: Why a curator has to approve a passed item. Only shown to committee members
+                required: [kind, reason]
+                properties:
+                  kind:
+                    type: string
+                    enum: [unjudged, doubted, incomplete]
+                  reason:
+                    type: string
+              curatorReasons:
+                type: array
+                maxItems: 50
+                description: What the creator may know of why a curator approves the item
+                items:
+                  type: object
+                  required: [code]
+                  properties:
+                    code:
+                      type: string
+                      description: Open to new values
+                      example: extra-file
+                    file:
+                      type: string
+                      maxLength: 1024
+                      description: The file the reason is about, as the creator named it
 
     ItemCuration:
       type: object

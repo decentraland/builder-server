@@ -47,7 +47,7 @@ see neither. The Slack notice of the pass gives the first item's reason or the r
 What the creator may know comes apart, on the same items: `curatorReasons: [{ code, file? }]`, such as `emote-sound` or
 `smart-wearable`. The validator sends only the reasons that come from a fixed rule or that the creator can act on, so a
 `doubted` or `incomplete` item, or a failure of ours, has none and the creator sees that a curator reviews it, without
-why. The one AI finding told is `thumbnail-honesty`, a warning that leaves the item `unjudged`: the creator can check the
+why. The one AI finding told is `thumbnail-honesty`, a warning that leaves the item `unjudged` rather than `doubted`: the creator can check the
 thumbnail before the curator does. The site turns each code into text and ignores the ones it doesn't know.
 
 Only a decision stops an approval: assigning a curator doesn't, as it doesn't stop a validator's verdict.

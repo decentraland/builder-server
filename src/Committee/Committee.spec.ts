@@ -53,20 +53,34 @@ describe('Committee', () => {
     jest.restoreAllMocks()
   })
 
-  // Runs first: the module holds no committee until the subgraph answers once.
   describe('when the subgraph fails before ever answering', () => {
+    let committee: typeof import('./utils')
+
     beforeEach(() => {
-      graphFails()
-      chainAnswers([CURATOR])
+      jest.isolateModules(() => {
+        const graph: typeof import('../ethereum/api/collection') = require('../ethereum/api/collection')
+        const chain: jest.Mocked<
+          typeof import('./blockchain')
+        > = require('./blockchain')
+        jest
+          .spyOn(graph.collectionAPI as any, 'query')
+          .mockResolvedValue({ data: {} })
+        chain.isCommitteeMemberOnChain.mockImplementation(
+          async (address) => address === CURATOR
+        )
+        committee = require('./utils')
+      })
     })
 
     it('should answer that the committee is unavailable instead of an empty one', async () => {
-      await server.get(url).expect(503)
+      await expect(committee.getCommittee()).rejects.toMatchObject({
+        statusCode: 503,
+      })
     })
 
     it('should ask the contract who is a member', async () => {
-      expect(await isCommitteeMember(CURATOR)).toBe(true)
-      expect(await isCommitteeMember(CREATOR)).toBe(false)
+      expect(await committee.isCommitteeMember(CURATOR)).toBe(true)
+      expect(await committee.isCommitteeMember(CREATOR)).toBe(false)
     })
   })
 
@@ -89,6 +103,23 @@ describe('Committee', () => {
       expect(await isCommitteeMember(CURATOR)).toBe(true)
       expect(await isCommitteeMember(CREATOR)).toBe(false)
       expect(mockIsMemberOnChain).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('when the subgraph fails within an hour of answering', () => {
+    beforeEach(async () => {
+      graphAnswers([CURATOR])
+      await server.get(url).expect(200)
+      now += HOUR - 1
+      graphFails()
+      chainFails()
+      query.mockClear()
+    })
+
+    it('should tell the members apart without asking the subgraph again', async () => {
+      expect(await isCommitteeMember(CURATOR)).toBe(true)
+      expect(await isCommitteeMember(CREATOR)).toBe(false)
+      expect(query).not.toHaveBeenCalled()
     })
   })
 

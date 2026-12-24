@@ -19,11 +19,11 @@ const COMMITTEE = new utils.Interface([
 describe('when asking the Committee contract for a member', () => {
   let node: Server
   let requests: number
-  let isNodeFailing: boolean
+  let status: number
 
   beforeEach(async () => {
     requests = 0
-    isNodeFailing = false
+    status = 200
     node = createServer((req, res) => {
       let body = ''
       req.on('data', (chunk) => (body += chunk))
@@ -37,7 +37,7 @@ describe('when asking the Committee contract for a member', () => {
           to.toLowerCase() === committee.toLowerCase()
             ? COMMITTEE.encodeFunctionResult('members', [address === MEMBER])
             : '0x'
-        res.statusCode = isNodeFailing ? 500 : 200
+        res.statusCode = status
         res.setHeader('content-type', 'application/json')
         res.end(JSON.stringify({ jsonrpc: '2.0', id, result }))
       })
@@ -62,13 +62,22 @@ describe('when asking the Committee contract for a member', () => {
     await expect(isCommitteeMemberOnChain(OTHER)).resolves.toBe(false)
   })
 
-  it('should resolve to false without a request for something that is not an address', async () => {
-    await expect(isCommitteeMemberOnChain('curator.eth')).resolves.toBe(false)
-    expect(requests).toBe(0)
-  })
+  it.each(['curator.eth', MEMBER.slice(2), ''])(
+    'should resolve to false without a request for "%s", which is not an address',
+    async (value) => {
+      await expect(isCommitteeMemberOnChain(value)).resolves.toBe(false)
+      expect(requests).toBe(0)
+    }
+  )
 
-  it('should reject when the node fails', async () => {
-    isNodeFailing = true
-    await expect(isCommitteeMemberOnChain(MEMBER)).rejects.toThrow()
-  })
+  it.each([500, 429])(
+    'should reject after one request, without the node URL, when the node answers %s',
+    async (failure) => {
+      status = failure
+      const error = await isCommitteeMemberOnChain(MEMBER).catch((e) => e)
+      expect(error.message).toMatch(/^The Committee contract can't be read: \w/)
+      expect(error.message).not.toContain('127.0.0.1')
+      expect(requests).toBe(1)
+    }
+  )
 })

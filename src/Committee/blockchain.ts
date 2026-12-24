@@ -11,18 +11,24 @@ export async function isCommitteeMemberOnChain(
   address: string
 ): Promise<boolean> {
   // ethers would resolve anything else as an ENS name.
-  if (!utils.isAddress(address)) {
+  if (!utils.isHexString(address, 20)) {
     return false
   }
 
   const chainId = getMappedChainIdForCurrentChainName()
   const committee = getContract(ContractName.Committee, chainId)
   const provider = new providers.StaticJsonRpcProvider(
-    { url: getRpcUrl(), timeout: RPC_TIMEOUT_MS },
+    // A single attempt: ethers keeps retrying a throttled request even after the timeout.
+    { url: getRpcUrl(), timeout: RPC_TIMEOUT_MS, throttleLimit: 1 },
     chainId
   )
+  const contract = new Contract(committee.address, committee.abi, provider)
 
-  return new Contract(committee.address, committee.abi, provider).members(
-    address
-  )
+  try {
+    return await contract.members(address)
+  } catch (error) {
+    // ethers reports a failing node as a reverted call, with the node's URL in the message.
+    const { reason, code } = (error as any).error ?? error
+    throw new Error(`The Committee contract can't be read: ${reason ?? code}`)
+  }
 }

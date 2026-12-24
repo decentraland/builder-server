@@ -301,12 +301,20 @@ export class CollectionAPI extends BaseGraphAPI {
     )
   }
 
+  /** Throws when the graph answers no members: the committee is never empty, but a failed query looks like it is. */
   fetchCommittee = async (): Promise<AccountFragment[]> => {
-    return logExecutionTime(
-      () => this.paginate(['accounts'], { query: getCommitteeQuery() }),
+    const accounts = await logExecutionTime(
+      () =>
+        this.paginate<AccountFragment, 'accounts'>(['accounts'], {
+          query: getCommitteeQuery(),
+        }),
       this.logger,
       'Committee fetch'
     )
+    if (accounts.length === 0) {
+      throw new Error('The collections subgraph answered no committee members')
+    }
+    return accounts
   }
 
   fetchRarities = async () => {

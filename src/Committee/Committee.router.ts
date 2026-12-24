@@ -3,7 +3,7 @@ import { server } from 'decentraland-server'
 
 import { Router } from '../common/Router'
 import { withCors } from '../middleware/cors'
-import { collectionAPI } from '../ethereum/api/collection'
+import { getCommittee } from './utils'
 
 export class CommitteeRouter extends Router {
   mount() {
@@ -23,7 +23,7 @@ export class CommitteeRouter extends Router {
   }
 
   async getCommittee() {
-    const committee = await collectionAPI.fetchCommittee()
+    const committee = await getCommittee()
     return utils.mapOmit(committee, ['isCommitteeMember'])
   }
 }

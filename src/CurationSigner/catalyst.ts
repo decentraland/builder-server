@@ -83,11 +83,14 @@ export class CatalystDeployer {
     await this.content.deploy({
       entityId: entity.id,
       files,
+      // `@dcl/crypto` and `dcl-catalyst-client` resolve different copies of `@dcl/schemas`, so their
+      // `AuthChain` types are structurally distinct though the value is identical. Cast across that
+      // boundary; the runtime shape is the same.
       authChain: Authenticator.createSimpleAuthChain(
         entity.id,
         await this.signer.getAddress(),
         await this.signer.signMessage(entity.id)
-      ),
+      ) as any,
     })
   }
 

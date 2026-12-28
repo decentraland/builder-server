@@ -4,6 +4,7 @@ import { verify } from '@dcl/crypto-middleware'
 import {
   AUTH_METADATA_HEADER,
   decodeAuthChain,
+  EXPLORER_COMMS_HANDSHAKE_INTENT,
   SCENE_SIGNER,
 } from './authentication'
 
@@ -63,6 +64,38 @@ describe('when decoding an authentication chain', () => {
         verifyMock.mockResolvedValue({
           auth: '0x12345',
           authMetadata: { signer },
+        })
+      })
+
+      it('should reject the request', async () => {
+        await expect(decodeAuthChain(mockRequest)).rejects.toThrow(
+          'Invalid signature'
+        )
+      })
+    })
+
+    // The explorer auto-signs this intent on every realm connect, with a non-scene signer, so the
+    // scene-signer gate above passes it through. These deliver the header and let `verify()` succeed
+    // to confirm the intent gate decides before the request is served, including under a folded key
+    // or value that an exact match would read as something else.
+    describe.each([
+      [
+        'the canonical comms-handshake intent',
+        { intent: EXPLORER_COMMS_HANDSHAKE_INTENT },
+      ],
+      ['a folded intent key', { Intent: EXPLORER_COMMS_HANDSHAKE_INTENT }],
+      [
+        'a re-cased comms-handshake intent',
+        { intent: 'DCL:EXPLORER:COMMS-HANDSHAKE' },
+      ],
+    ])('and the request delivers %s', (_case, intentMetadata) => {
+      beforeEach(() => {
+        const authMetadata = { signer: 'dcl:explorer', ...intentMetadata }
+        mockRequest.headers[AUTH_METADATA_HEADER] = JSON.stringify(authMetadata)
+        const verifyMock = verify as jest.Mock
+        verifyMock.mockResolvedValue({
+          auth: '0x12345',
+          authMetadata,
         })
       })
 

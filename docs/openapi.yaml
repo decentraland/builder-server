@@ -1523,6 +1523,12 @@ paths:
                           type: string
                         address:
                           type: string
+        '503':
+          description: The committee can't be read right now
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   # Third Party endpoints
   /thirdParties:

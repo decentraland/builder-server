@@ -3,6 +3,7 @@ import { env } from 'decentraland-commons'
 import { AuthLink, Authenticator } from '@dcl/crypto'
 import {
   AUTH_CHAIN_HEADER_PREFIX,
+  rejectCanonicalField,
   rejectIfSigner,
   verify,
 } from '@dcl/crypto-middleware'
@@ -26,6 +27,20 @@ export const SCENE_SIGNER = 'decentraland-kernel-scene'
  * catch it and only a gate can. Nothing is folded — the value reaching handlers is what was signed.
  */
 const isNotSceneSigner = rejectIfSigner(SCENE_SIGNER)
+
+/** The `intent` an explorer auto-signs on every realm connect (the comms handshake). */
+export const EXPLORER_COMMS_HANDSHAKE_INTENT = 'dcl:explorer:comms-handshake'
+
+/**
+ * Refuses the explorer comms-handshake `intent` on the metadata a request delivers, the same way
+ * {@link isNotSceneSigner} refuses the scene signer: a client that signs this intent itself
+ * produces a valid signature, so no byte binding can catch it and only a gate can. Folding-safe —
+ * a re-cased or duplicated `intent` key is refused, never rewritten.
+ */
+const isNotCommsHandshake = rejectCanonicalField(
+  'intent',
+  EXPLORER_COMMS_HANDSHAKE_INTENT
+)
 
 export type AuthRequest = Request & {
   auth: Record<string, string | number | boolean> & {
@@ -149,7 +164,8 @@ function declaresRefusedMetadata(req: Request): boolean {
     return true
   }
 
-  return !isNotSceneSigner(metadata as Record<string, unknown>)
+  const record = metadata as Record<string, unknown>
+  return !isNotSceneSigner(record) || !isNotCommsHandshake(record)
 }
 
 export async function decodeAuthChain(req: Request): Promise<string> {
